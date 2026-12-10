@@ -86,7 +86,6 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     return () => clearTimeout(timer);
   }, [layoutTrigger]);
 
-  // Camada de Pontos Negros ANSR (círculos de perigo vermelhos no mapa)
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;

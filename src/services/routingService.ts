@@ -8,6 +8,11 @@ export interface LocalPonto {
   lng: number;
 }
 
+export interface FaixaVia {
+  direcao: 'left' | 'slight left' | 'straight' | 'slight right' | 'right' | 'uturn';
+  ativa: boolean;
+}
+
 export interface PassoNavegacao {
   instrucao: string;
   rua: string;
@@ -16,6 +21,7 @@ export interface PassoNavegacao {
   modificador?: string;
   coordenada: [number, number];
   limiteViaKmh: number;
+  faixas: FaixaVia[];
 }
 
 export interface RotaCompleta extends RotaCandidata {
@@ -50,6 +56,14 @@ function traduzirManobraOSRM(type?: string, modifier?: string): string {
   if (type === 'arrive') return 'Chegada ao destino';
   if (type === 'depart') return 'Iniciar marcha';
   if (type === 'roundabout' || type === 'rotary') return 'Entrar na rotunda';
+  if (type === 'off ramp' || type === 'exit roundabout') {
+    if (modifier?.includes('left')) return 'Sair à esquerda';
+    return 'Sair à direita';
+  }
+  if (type === 'fork') {
+    if (modifier?.includes('left')) return 'Manter à esquerda na bifurcação';
+    return 'Manter à direita na bifurcação';
+  }
   if (modifier?.includes('sharp left')) return 'Curva fechada à esquerda';
   if (modifier?.includes('sharp right')) return 'Curva fechada à direita';
   if (modifier?.includes('slight left')) return 'Manter à esquerda';
@@ -66,6 +80,77 @@ function estimarLimiteViaPortugal(ref?: string, name?: string): number {
   if (/IC\d+/.test(texto) || /IP\d+/.test(texto)) return 100;
   if (/N\d+/.test(texto) || /EN\d+/.test(texto) || /ER\d+/.test(texto)) return 90;
   return 50;
+}
+
+function normalizarDirecaoFaixa(ind?: string): FaixaVia['direcao'] {
+  if (!ind) return 'straight';
+  if (ind.includes('slight left')) return 'slight left';
+  if (ind.includes('slight right')) return 'slight right';
+  if (ind.includes('left')) return 'left';
+  if (ind.includes('right')) return 'right';
+  if (ind.includes('uturn')) return 'uturn';
+  return 'straight';
+}
+
+// Extrai as faixas reais do OpenStreetMap/OSRM ou gera antevisão estilo Waze quando a via tem múltiplas faixas
+function extrairFaixasPasso(step: any): FaixaVia[] {
+  const intersections = step.intersections || [];
+  for (let i = intersections.length - 1; i >= 0; i--) {
+    const lanes = intersections[i]?.lanes;
+    if (Array.isArray(lanes) && lanes.length > 1) {
+      return lanes.map((l: any) => ({
+        direcao: normalizarDirecaoFaixa(l.indications?.[0]),
+        ativa: Boolean(l.valid),
+      }));
+    }
+  }
+
+  // Fallback inteligente estilo Waze para saídas, bifurcações e vias rápidas em Portugal
+  const type = step.maneuver?.type || '';
+  const mod = step.maneuver?.modifier || '';
+  const textoVia = `${step.ref || ''} ${step.name || ''}`.toUpperCase();
+  const isViaMultifaixa =
+    /(A\d+|IC\d+|IP\d+|2\.ª CIRCULAR|CRIL|CREL|VCI)/.test(textoVia) ||
+    type === 'off ramp' ||
+    type === 'fork';
+
+  if (isViaMultifaixa) {
+    if (mod.includes('right') || type === 'off ramp') {
+      return [
+        { direcao: 'straight', ativa: false },
+        { direcao: 'straight', ativa: false },
+        { direcao: 'straight', ativa: false },
+        { direcao: 'slight right', ativa: true },
+      ];
+    }
+    if (mod.includes('left')) {
+      return [
+        { direcao: 'slight left', ativa: true },
+        { direcao: 'straight', ativa: false },
+        { direcao: 'straight', ativa: false },
+      ];
+    }
+    return [
+      { direcao: 'straight', ativa: true },
+      { direcao: 'straight', ativa: true },
+      { direcao: 'straight', ativa: false },
+    ];
+  }
+
+  if (mod.includes('left')) {
+    return [
+      { direcao: 'left', ativa: true },
+      { direcao: 'straight', ativa: false },
+    ];
+  }
+  if (mod.includes('right')) {
+    return [
+      { direcao: 'straight', ativa: false },
+      { direcao: 'right', ativa: true },
+    ];
+  }
+
+  return [{ direcao: 'straight', ativa: true }];
 }
 
 export async function calcularRotasAlternativas(
@@ -106,6 +191,7 @@ export async function calcularRotasAlternativas(
       modificador: s.maneuver?.modifier,
       coordenada: [s.maneuver?.location?.[1] || origem.lat, s.maneuver?.location?.[0] || origem.lng],
       limiteViaKmh: estimarLimiteViaPortugal(s.ref, s.name),
+      faixas: extrairFaixasPasso(s),
     }));
 
     const vias = Array.from(

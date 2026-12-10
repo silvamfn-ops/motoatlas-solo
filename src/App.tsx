@@ -14,12 +14,9 @@ import {
   Power,
   Maximize2,
   Minimize2,
-  CornerUpLeft,
-  ArrowUp,
   Flag,
   Sun,
   Moon,
-  AlertTriangle,
   CloudRain,
   Wind,
   ChevronRight,
@@ -28,6 +25,7 @@ import {
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
+import { ManeuverArrow, LaneGuidanceBar } from './components/ManeuverArrow';
 import {
   calcularRotasAlternativas,
   LocalPonto,
@@ -105,9 +103,9 @@ export default function App() {
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [velocidadeAtualKmh, setVelocidadeAtualKmh] = useState<number>(0);
   const [indicePassoAtivo, setIndicePassoAtivo] = useState<number>(0);
+  const [distanciaAteManobraMetros, setDistanciaAteManobraMetros] = useState<number | null>(null);
   const watchIdRef = useRef<number | null>(null);
 
-  // Estado do Ponto Negro ANSR próximo em tempo real
   const [pontoNegroProximo, setPontoNegroProximo] = useState<{
     ponto: PontoNegroANSR;
     distanciaMetros: number;
@@ -148,6 +146,54 @@ export default function App() {
     } catch {}
   };
 
+  const rotaSelecionada = useMemo(() => {
+    if (rotas.length === 0) return undefined;
+    if (rotaManualId) {
+      return rotas.find((r) => r.id === rotaManualId) || rotas[0];
+    }
+    if (modoAtivo === 'ia' && decisaoIA) {
+      return rotas.find((r) => r.id === decisaoIA.rota_escolhida_id) || rotas[0];
+    }
+    if (modoAtivo === 'sem_portagens') {
+      return rotas.find((r) => !r.temPortagens) || rotas[0];
+    }
+    if (modoAtivo === 'nacionais' && rotas.length > 1) {
+      return rotas[1];
+    }
+    return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
+  }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
+
+  // Avanço automático das setas Turn-by-Turn e cálculo de distância real conforme a mota anda no GPS
+  useEffect(() => {
+    if (!emNavegacao || !rotaSelecionada || !posicaoGpsAtual) {
+      setDistanciaAteManobraMetros(null);
+      return;
+    }
+    const passos = rotaSelecionada.passos;
+    if (!passos || passos.length === 0) return;
+
+    const passoCorrente = passos[indicePassoAtivo];
+    if (!passoCorrente) return;
+
+    const dist = calcularDistanciaMetros(
+      posicaoGpsAtual.lat,
+      posicaoGpsAtual.lng,
+      passoCorrente.coordenada[0],
+      passoCorrente.coordenada[1]
+    );
+    setDistanciaAteManobraMetros(dist);
+
+    // Se a mota chegou a menos de 35 metros da manobra atual, avança automaticamente para a próxima seta!
+    if (dist < 35 && indicePassoAtivo < passos.length - 1) {
+      const novoIndice = indicePassoAtivo + 1;
+      setIndicePassoAtivo(novoIndice);
+      const prox = passos[novoIndice];
+      if (prox) {
+        falarTexto(`Em ${prox.distanciaMetros} metros, ${prox.instrucao} na ${prox.rua}.`);
+      }
+    }
+  }, [posicaoGpsAtual, emNavegacao, rotaSelecionada, indicePassoAtivo]);
+
   // Geofencing em tempo real para Pontos Negros ANSR
   useEffect(() => {
     if (!alertasPontosNegrosAtivos || !posicaoGpsAtual || appEncerrada) {
@@ -169,7 +215,6 @@ export default function App() {
           maisProximo = { ponto: pn, distanciaMetros: dist };
         }
       } else if (dist > pn.raioAlertaMetros + 300) {
-        // Permite novo aviso se voltar a passar mais tarde
         pontosNegrosAnunciadosRef.current.delete(pn.id);
       }
     }
@@ -187,7 +232,6 @@ export default function App() {
     }
   }, [posicaoGpsAtual, alertasPontosNegrosAtivos, appEncerrada, vozAtiva]);
 
-  // Monitorização contínua de GPS e Velocidade real SEM reiniciar a rota ativa
   useEffect(() => {
     if (appEncerrada || !navigator.geolocation) return;
 
@@ -203,7 +247,7 @@ export default function App() {
         }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 8000 }
+      { enableHighAccuracy: true, maximumAge: 2500, timeout: 8000 }
     );
 
     return () => {
@@ -314,6 +358,7 @@ export default function App() {
       });
     }
     setIndicePassoAtivo(0);
+    setDistanciaAteManobraMetros(null);
     setModoMinimalistaPreto(false);
     setDestino(dest);
     setMarcarNoMapaAtivo(false);
@@ -358,23 +403,6 @@ export default function App() {
       cancelado = true;
     };
   }, [origemRota, destino, geminiKey, toleranciaDesvioMin, iaAtiva]);
-
-  const rotaSelecionada = useMemo(() => {
-    if (rotas.length === 0) return undefined;
-    if (rotaManualId) {
-      return rotas.find((r) => r.id === rotaManualId) || rotas[0];
-    }
-    if (modoAtivo === 'ia' && decisaoIA) {
-      return rotas.find((r) => r.id === decisaoIA.rota_escolhida_id) || rotas[0];
-    }
-    if (modoAtivo === 'sem_portagens') {
-      return rotas.find((r) => !r.temPortagens) || rotas[0];
-    }
-    if (modoAtivo === 'nacionais' && rotas.length > 1) {
-      return rotas[1];
-    }
-    return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
-  }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
 
   // ============================================================================
   // SPLASH SCREEN COM LOGOTIPO OFICIAL MOTOATLAS SOLO
@@ -438,24 +466,24 @@ export default function App() {
   }
 
   // ============================================================================
-  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS SOLO
+  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS SOLO (CORRIGIDO PARA VERTICAL MOBILE)
   // ============================================================================
   if (ecraAtivo === 'home') {
     return (
-      <div className="min-h-screen w-screen bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-y-auto">
+      <div className="min-h-screen w-full max-w-full bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-x-hidden overflow-y-auto">
         <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="./logo.png"
               alt="Logo MotoAtlas Solo"
-              className="w-11 h-11 rounded-xl shadow-md border border-slate-700"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl shadow-md border border-slate-700 shrink-0"
             />
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
                   MotoAtlas <span className="text-amber-400">Solo</span>
                 </h1>
-                <span className="text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
+                <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full shrink-0">
                   ● Online
                 </span>
               </div>
@@ -465,27 +493,27 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               onClick={alternarModoMotaLandscape}
-              className="h-12 px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-xs sm:text-sm flex items-center gap-1.5"
+              className="h-11 px-2.5 sm:px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-xs flex items-center gap-1"
               title="Travar em Ecrã Inteiro Horizontal"
             >
               {ecraInteiro ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              <span>{ecraInteiro ? 'Sair Fullscreen' : 'Ecrã Mota'}</span>
+              <span className="hidden xs:inline">{ecraInteiro ? 'Sair' : 'Ecrã Mota'}</span>
             </button>
 
             <button
               onClick={() => setEcraAtivo('definicoes')}
-              className="h-12 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-sm flex items-center gap-1.5"
+              className="h-11 px-2.5 sm:px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm flex items-center gap-1.5"
             >
-              <Settings className="w-5 h-5 text-amber-400" />
+              <Settings className="w-4 h-4 text-amber-400" />
               <span className="hidden sm:inline">Config IA</span>
             </button>
 
             <button
               onClick={handleEncerrarApp}
-              className="h-12 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-transform"
+              className="h-11 px-3 sm:px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-1 shadow-lg active:scale-95 transition-transform"
             >
               <Power className="w-4 h-4" />
               <span>Encerrar</span>
@@ -493,16 +521,16 @@ export default function App() {
           </div>
         </header>
 
-        <main className="grid grid-cols-1 md:grid-cols-12 gap-4 my-auto py-2">
-          <div className="md:col-span-7 space-y-4">
-            <div className="bg-gradient-to-r from-sky-700 to-blue-600 rounded-2xl p-4 shadow-xl border border-sky-400/40 flex items-center justify-between gap-3">
+        <main className="grid grid-cols-1 md:grid-cols-12 gap-3.5 my-auto py-2">
+          <div className="md:col-span-7 space-y-3.5">
+            <div className="bg-gradient-to-r from-sky-700 to-blue-600 rounded-2xl p-3.5 sm:p-4 shadow-xl border border-sky-400/40 flex items-center justify-between gap-2.5">
               <div className="min-w-0">
-                <div className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
-                  <Navigation className="w-6 h-6 text-amber-300 shrink-0" />
-                  <span>Ir de Ponto A → B</span>
+                <div className="text-base sm:text-xl font-extrabold text-white flex items-center gap-2">
+                  <Navigation className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300 shrink-0" />
+                  <span className="truncate">Ir de Ponto A → B</span>
                 </div>
                 <div className="text-xs sm:text-sm text-sky-100 font-medium mt-0.5 truncate">
-                  IA Inteligente, Autoestrada, Sem Portagens ou Nacionais
+                  IA Inteligente, Autoestrada, S/ Portagens ou Nacionais
                 </div>
               </div>
 
@@ -512,35 +540,41 @@ export default function App() {
                   setQueryPesquisa('');
                   setEcraAtivo('pesquisa_ab');
                 }}
-                className="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-base px-5 py-3.5 rounded-xl shadow-lg shrink-0 min-h-[54px] active:scale-95 transition-transform"
+                className="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-sm sm:text-base px-4 sm:px-5 py-3 rounded-xl shadow-lg shrink-0 min-h-[50px] active:scale-95 transition-transform"
               >
                 Traçar Rota
               </button>
             </div>
 
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3">
-              <form onSubmit={handleAdicionarLocalPredefinido} className="flex items-center gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-amber-400 shrink-0">
-                  ★ Locais
-                </span>
+            {/* FORMULÁRIO DE LOCAIS OTIMIZADO PARA TELEMÓVEL NA VERTICAL (BOTÃO "+" COMPACTO SEMPRE VISÍVEL) */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
+                ★ Locais Favoritos
+              </div>
+              <form onSubmit={handleAdicionarLocalPredefinido} className="flex items-center gap-2 w-full">
                 <input
                   type="text"
                   value={novoLocalQuery}
                   onChange={(e) => setNovoLocalQuery(e.target.value)}
                   placeholder="Adicionar morada rápida..."
-                  className="flex-1 rounded-xl px-3.5 py-2.5 text-base"
+                  className="flex-1 min-w-0 rounded-xl px-3 py-2 text-base"
                 />
                 <button
                   type="submit"
                   disabled={adicionandoLocal}
-                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm px-4 py-3 rounded-xl flex items-center gap-1 shrink-0 min-h-[50px]"
+                  aria-label="Adicionar local"
+                  title="Adicionar local"
+                  className="w-12 h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center justify-center shrink-0 shadow-md active:scale-95 transition-transform"
                 >
-                  <Plus className="w-5 h-5" />
-                  <span>{adicionandoLocal ? '...' : 'Adicionar'}</span>
+                  {adicionandoLocal ? (
+                    <span className="text-xs font-black">...</span>
+                  ) : (
+                    <Plus className="w-6 h-6 stroke-[3]" />
+                  )}
                 </button>
               </form>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {locaisSalvos.map((local, idx) => (
                   <div
                     key={idx}
@@ -548,11 +582,11 @@ export default function App() {
                   >
                     <button
                       onClick={() => iniciarTrajetoParaDestino(local)}
-                      className="flex-1 text-left px-3.5 py-3 min-h-[54px] min-w-0"
+                      className="flex-1 text-left px-3 py-2.5 min-h-[52px] min-w-0"
                     >
                       <div className="text-sm font-extrabold text-white truncate flex items-center gap-1.5">
                         <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
-                        <span>{local.nome}</span>
+                        <span className="truncate">{local.nome}</span>
                       </div>
                       {local.subtitulo && (
                         <div className="text-xs text-slate-300 truncate pl-5">
@@ -565,7 +599,7 @@ export default function App() {
                         setLocaisSalvos((prev) => prev.filter((_, i) => i !== idx))
                       }
                       aria-label="Remover local"
-                      className="px-3.5 py-4 text-slate-400 hover:text-rose-400 hover:bg-slate-900/50 border-l border-slate-700"
+                      className="px-3 py-4 text-slate-400 hover:text-rose-400 hover:bg-slate-900/50 border-l border-slate-700 shrink-0"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -575,9 +609,9 @@ export default function App() {
             </div>
           </div>
 
-          <div className="md:col-span-5 space-y-4">
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between gap-3">
+          <div className="md:col-span-5 space-y-3.5">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-sm font-extrabold text-slate-200">
                   Excesso Radar:
                 </label>
@@ -588,7 +622,7 @@ export default function App() {
                     setExcessoVelocidade(val);
                     localStorage.setItem('excesso_velocidade_kmh', String(val));
                   }}
-                  className="rounded-xl px-4 py-2 text-base font-extrabold min-w-[130px]"
+                  className="rounded-xl px-3 py-2 text-base font-extrabold min-w-[120px]"
                 >
                   <option value={0}>0 km/h</option>
                   <option value={5}>+5 km/h</option>
@@ -601,7 +635,7 @@ export default function App() {
               <div className="grid grid-cols-3 gap-2">
                 <button
                   onClick={() => setIaAtiva(!iaAtiva)}
-                  className={`min-h-[52px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 border-2 transition-all ${
+                  className={`min-h-[50px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 border-2 transition-all ${
                     iaAtiva
                       ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -612,7 +646,7 @@ export default function App() {
 
                 <button
                   onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
-                  className={`min-h-[52px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 border-2 transition-all ${
+                  className={`min-h-[50px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 border-2 transition-all ${
                     alertasPontosNegrosAtivos
                       ? 'bg-rose-500/20 border-rose-500 text-rose-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -624,7 +658,7 @@ export default function App() {
 
                 <button
                   onClick={() => setVozAtiva(!vozAtiva)}
-                  className={`min-h-[52px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 border-2 transition-all ${
+                  className={`min-h-[50px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 border-2 transition-all ${
                     vozAtiva
                       ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -636,12 +670,12 @@ export default function App() {
               </div>
             </div>
 
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-extrabold uppercase text-slate-200">
+                <span className="text-xs sm:text-sm font-extrabold uppercase text-slate-200">
                   Rotas GPX (0)
                 </span>
-                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-sm px-4 py-3 rounded-xl cursor-pointer flex items-center gap-2 min-h-[48px]">
+                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[46px]">
                   <Upload className="w-4 h-4" />
                   <span>Carregar .GPX</span>
                   <input type="file" accept=".gpx" className="hidden" />
@@ -663,7 +697,7 @@ export default function App() {
   // ============================================================================
   if (ecraAtivo === 'pesquisa_ab') {
     return (
-      <div className="min-h-screen w-screen bg-slate-950 text-white p-3 sm:p-5 flex flex-col gap-3 overflow-y-auto">
+      <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-5 flex flex-col gap-3 overflow-y-auto">
         <div className="flex items-center justify-between gap-2">
           <button
             onClick={() => setEcraAtivo('home')}
@@ -685,15 +719,15 @@ export default function App() {
           </button>
         </div>
 
-        <form onSubmit={handleExecutarPesquisa} className="flex gap-2.5">
-          <div className="relative flex-1">
+        <form onSubmit={handleExecutarPesquisa} className="flex gap-2">
+          <div className="relative flex-1 min-w-0">
             <input
               type="text"
               autoFocus
               value={queryPesquisa}
               onChange={(e) => setQueryPesquisa(e.target.value)}
-              placeholder="Escreve a morada, café, serra ou localidade..."
-              className="w-full h-14 rounded-2xl pl-4 pr-11 text-lg font-bold"
+              placeholder="Escreve a morada, café, serra..."
+              className="w-full h-14 rounded-2xl pl-4 pr-10 text-base sm:text-lg font-bold"
             />
             {queryPesquisa && (
               <button
@@ -702,7 +736,7 @@ export default function App() {
                   setQueryPesquisa('');
                   setSugestoesPesquisa([]);
                 }}
-                className="absolute right-3 top-3.5 text-slate-400 hover:text-white p-1"
+                className="absolute right-2.5 top-3.5 text-slate-400 hover:text-white p-1"
               >
                 <X className="w-6 h-6" />
               </button>
@@ -712,10 +746,10 @@ export default function App() {
           <button
             type="submit"
             disabled={aPesquisar}
-            className="h-14 px-6 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-base flex items-center gap-2 shadow-lg shrink-0"
+            className="h-14 px-4 sm:px-6 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm sm:text-base flex items-center gap-1.5 shadow-lg shrink-0"
           >
             <Search className="w-5 h-5" />
-            <span>{aPesquisar ? 'A procurar...' : 'Procurar'}</span>
+            <span>{aPesquisar ? '...' : 'Procurar'}</span>
           </button>
         </form>
 
@@ -774,7 +808,7 @@ export default function App() {
   // ============================================================================
   if (ecraAtivo === 'definicoes') {
     return (
-      <div className="min-h-screen w-screen bg-slate-950 text-white p-4 flex items-center justify-center">
+      <div className="min-h-screen w-full bg-slate-950 text-white p-4 flex items-center justify-center">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -857,6 +891,11 @@ export default function App() {
   const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
   const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
 
+  const distanciaExibidaMetros =
+    distanciaAteManobraMetros !== null && distanciaAteManobraMetros < 5000
+      ? distanciaAteManobraMetros
+      : passoAtual?.distanciaMetros ?? 0;
+
   const horaChegadaPrevista = rotaSelecionada
     ? new Date(Date.now() + rotaSelecionada.tempoEstimadoMin * 60_000).toLocaleTimeString('pt-PT', {
         hour: '2-digit',
@@ -866,7 +905,7 @@ export default function App() {
 
   const lerAlertasVoz = () => {
     const msgManobra = passoAtual
-      ? `Em ${passoAtual.distanciaMetros} metros, ${passoAtual.instrucao} na ${passoAtual.rua}.`
+      ? `Em ${distanciaExibidaMetros} metros, ${passoAtual.instrucao} na ${passoAtual.rua}.`
       : '';
     const msgPn =
       rotaSelecionada && rotaSelecionada.pontosNegrosRota.length > 0
@@ -883,6 +922,7 @@ export default function App() {
     if (passosLista.length === 0) return;
     const proxIdx = (indicePassoAtivo + 1) % passosLista.length;
     setIndicePassoAtivo(proxIdx);
+    setDistanciaAteManobraMetros(null);
     const p = passosLista[proxIdx];
     if (p) {
       falarTexto(`Em ${p.distanciaMetros} metros, ${p.instrucao} na ${p.rua}.`);
@@ -935,7 +975,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Banner de Ponto Negro ANSR no Ecrã Preto Minimalista */}
         {pontoNegroProximo && (
           <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
             <div className="flex items-center gap-3 min-w-0">
@@ -954,12 +993,16 @@ export default function App() {
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10 my-auto">
           <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-zinc-950 border-2 border-sky-500/70 flex items-center justify-center shrink-0">
-            <CornerUpLeft className="w-16 h-16 sm:w-20 sm:h-20 text-sky-400" />
+            <ManeuverArrow
+              tipoManobra={passoAtual?.tipoManobra}
+              modificador={passoAtual?.modificador}
+              className="w-16 h-16 sm:w-20 sm:h-20 text-sky-400"
+            />
           </div>
 
-          <div className="text-center sm:text-left space-y-1 max-w-xl">
+          <div className="text-center sm:text-left space-y-2 max-w-xl">
             <div className="text-5xl sm:text-7xl font-black tracking-tight text-white leading-none">
-              {passoAtual ? `${passoAtual.distanciaMetros} m` : 'Em rota'}
+              {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
             </div>
             <div className="text-2xl sm:text-3xl font-extrabold text-sky-300 pt-1">
               {passoAtual?.instrucao || 'Seguir o trajeto'}
@@ -967,12 +1010,20 @@ export default function App() {
             <div className="text-base sm:text-lg font-medium text-zinc-400">
               {passoAtual?.rua || rotaSelecionada.resumo}
             </div>
+            {/* Antevisão de Faixas (Lane Guidance estilo Waze) no Ecrã Preto */}
+            <div className="pt-1">
+              <LaneGuidanceBar faixas={passoAtual?.faixas} grande />
+            </div>
           </div>
         </div>
 
         <div className="border-t border-zinc-900 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
           <div className="flex items-center gap-2 text-zinc-300 truncate">
-            <ArrowUp className="w-4 h-4 text-amber-400 shrink-0" />
+            <ManeuverArrow
+              tipoManobra={proximoPasso?.tipoManobra}
+              modificador={proximoPasso?.modificador}
+              className="w-4 h-4 text-amber-400 shrink-0"
+            />
             <span className="font-bold text-amber-400">A SEGUIR:</span>
             <span className="truncate">
               {proximoPasso
@@ -1000,7 +1051,7 @@ export default function App() {
   return (
     <div className="fixed inset-0 w-screen h-screen bg-slate-950 flex flex-col sm:flex-row overflow-hidden select-none">
       {!soMapaExpandido && (
-        <aside className="w-full sm:w-[48%] md:w-[46%] max-h-[56vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
+        <aside className="w-full sm:w-[48%] md:w-[46%] max-h-[58vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
           <div className="p-2 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-1.5 shrink-0">
             <button
               onClick={() => {
@@ -1039,10 +1090,9 @@ export default function App() {
             </button>
           </div>
 
-          {/* ALERTA DE PONTO NEGRO ANSR EM TEMPO REAL NO COCKPIT */}
           {pontoNegroProximo && (
-            <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2.5 flex items-center gap-2.5 animate-pulse shrink-0">
-              <ShieldAlert className="w-6 h-6 text-rose-400 shrink-0" />
+            <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2 flex items-center gap-2 animate-pulse shrink-0">
+              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-black uppercase text-rose-300 truncate">
                   ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • {pontoNegroProximo.distanciaMetros} m
@@ -1056,19 +1106,24 @@ export default function App() {
 
           {emNavegacao && rotaSelecionada ? (
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
+              {/* Bloco 1: Cartão Turn-by-Turn com Seta Dinâmica + Antevisão de Faixas (Lane Guidance estilo Waze) */}
               <div
                 onClick={() => setModoMinimalistaPreto(true)}
                 title="Toca para abrir o modo minimalista sobre fundo preto"
-                className="bg-gradient-to-r from-sky-900/90 to-slate-800 hover:from-sky-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-1.5 cursor-pointer active:scale-[0.99] transition-transform"
+                className="bg-gradient-to-r from-sky-900/90 to-slate-800 hover:from-sky-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-2 cursor-pointer active:scale-[0.99] transition-transform"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-xl bg-sky-500/20 border border-sky-400 flex items-center justify-center shrink-0">
-                    <CornerUpLeft className="w-7 h-7 text-sky-300" />
+                    <ManeuverArrow
+                      tipoManobra={passoAtual?.tipoManobra}
+                      modificador={passoAtual?.modificador}
+                      className="w-7 h-7 text-sky-300"
+                    />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xl font-extrabold text-white leading-none">
-                        {passoAtual ? `${passoAtual.distanciaMetros} m` : 'Agora'}
+                        {passoAtual ? `${distanciaExibidaMetros} m` : 'Agora'}
                       </span>
                       <span className="text-[10px] font-extrabold bg-black/70 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/40">
                         ⬛ Ecrã Preto
@@ -1083,10 +1138,24 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Antevisão de Faixas (Lane Guidance estilo Waze: setas cinzentas + seta branca salientada) */}
+                {passoAtual?.faixas && passoAtual.faixas.length > 1 && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+                      Faixas:
+                    </span>
+                    <LaneGuidanceBar faixas={passoAtual.faixas} />
+                  </div>
+                )}
+
                 {proximoPasso && (
                   <div className="bg-slate-950/70 border border-slate-700/80 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <ArrowUp className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <ManeuverArrow
+                        tipoManobra={proximoPasso.tipoManobra}
+                        modificador={proximoPasso.modificador}
+                        className="w-3.5 h-3.5 text-amber-400 shrink-0"
+                      />
                       <span className="text-[11px] font-bold text-slate-200 truncate">
                         A SEGUIR: {proximoPasso.instrucao} ({proximoPasso.rua})
                       </span>
@@ -1168,7 +1237,9 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="text-[10px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
                       <Flag className="w-3 h-3" />
-                      <span>Destino</span>
+                      <span>
+                        Passo {indicePassoAtivo + 1}/{passosLista.length} • Destino
+                      </span>
                     </div>
                     <div className="text-xs font-bold text-white truncate">{destino?.nome}</div>
                   </div>
@@ -1187,7 +1258,7 @@ export default function App() {
                     onClick={avancarProximoPasso}
                     className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 font-extrabold text-xs py-2.5 rounded-xl min-h-[42px] flex items-center justify-center gap-1"
                   >
-                    <span>Próx. Curva</span>
+                    <span>Próx. Curva ({indicePassoAtivo + 1}/{passosLista.length})</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                   <button
@@ -1234,7 +1305,6 @@ export default function App() {
         </aside>
       )}
 
-      {/* COLUNA DIREITA: MAPA OPENSTREETMAP SEMPRE VISÍVEL */}
       <main className="relative flex-1 h-full w-full z-10">
         <FreeRideView
           origem={origemRota}
@@ -1257,7 +1327,6 @@ export default function App() {
           }}
         />
 
-        {/* Botões Flutuantes no Mapa */}
         <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
           <button
             onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}

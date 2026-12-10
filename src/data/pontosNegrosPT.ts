@@ -10,11 +10,10 @@ export interface PontoNegroANSR {
 }
 
 export const PONTOS_NEGROS_ANSR: PontoNegroANSR[] = [
-  // Grande Lisboa & Sintra / Cascais / Margem Sul
   {
     id: 'zaag-ic19-rinchoa',
     via: 'IC19',
-    zona: ' Nó de Rinchoa / Rio de Mouro (Km 11–13)',
+    zona: 'Nó de Rinchoa / Rio de Mouro (Km 11–13)',
     concelho: 'Sintra',
     lat: 38.7782,
     lng: -9.3315,
@@ -121,8 +120,6 @@ export const PONTOS_NEGROS_ANSR: PontoNegroANSR[] = [
     raioAlertaMetros: 650,
     riscoMotociclistas: 'Curvas fechadas sem visibilidade e gravilha',
   },
-
-  // Alentejo & Litoral Alentejano (IC1, IP8, N261, N120)
   {
     id: 'zaag-ic1-alcacer',
     via: 'IC1',
@@ -183,8 +180,6 @@ export const PONTOS_NEGROS_ANSR: PontoNegroANSR[] = [
     raioAlertaMetros: 700,
     riscoMotociclistas: 'Curvas cegas em serra e humidade matinal',
   },
-
-  // Algarve (EN125, IC4, N2)
   {
     id: 'zaag-en125-albufeira-boliqueime',
     via: 'EN125',
@@ -215,8 +210,6 @@ export const PONTOS_NEGROS_ANSR: PontoNegroANSR[] = [
     raioAlertaMetros: 700,
     riscoMotociclistas: 'Curvas muito fechadas e mudança de aderência',
   },
-
-  // Centro & Oeste (A8, IC2, EN1, EN109, Serra da Estrela)
   {
     id: 'zaag-ic2-rio-maior-alcobaça',
     via: 'IC2 / EN1',
@@ -267,8 +260,6 @@ export const PONTOS_NEGROS_ANSR: PontoNegroANSR[] = [
     raioAlertaMetros: 700,
     riscoMotociclistas: 'Gelo/humidade, vento forte e curvas em gancho',
   },
-
-  // Norte & Douro (VCI, A28, EN14, EN222)
   {
     id: 'zaag-vci-porto-francos',
     via: 'VCI (A20)',
@@ -301,7 +292,6 @@ export const PONTOS_NEGROS_ANSR: PontoNegroANSR[] = [
   },
 ];
 
-// Fórmula de Haversine para distância exata em metros entre duas coordenadas GPS
 export function calcularDistanciaMetros(
   lat1: number,
   lng1: number,
@@ -321,7 +311,6 @@ export function calcularDistanciaMetros(
   return Math.round(R * c);
 }
 
-// Deteta quais os pontos negros ANSR que ficam ao longo de uma rota traçada (raio até 250m do traçado)
 export function detetarPontosNegrosNaRota(
   coordenadasRota: Array<[number, number]>
 ): PontoNegroANSR[] {
@@ -329,7 +318,6 @@ export function detetarPontosNegrosNaRota(
   const encontrados: PontoNegroANSR[] = [];
 
   for (const pn of PONTOS_NEGROS_ANSR) {
-    // Amostragem rápida a cada 3 pontos para desempenho instantâneo
     for (let i = 0; i < coordenadasRota.length; i += 3) {
       const [lat, lng] = coordenadasRota[i];
       if (calcularDistanciaMetros(lat, lng, pn.lat, pn.lng) <= 250) {
