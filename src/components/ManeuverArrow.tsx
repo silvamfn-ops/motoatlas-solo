@@ -43,27 +43,10 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
         >
-          <path
-            d="M32 60 V46"
-            stroke="currentColor"
-            strokeWidth="5"
-            strokeLinecap="round"
-          />
-          <circle
-            cx="32"
-            cy="32"
-            r="14"
-            stroke="currentColor"
-            strokeWidth="4.5"
-            strokeOpacity="0.85"
-          />
+          <path d="M32 60 V46" stroke="currentColor" strokeWidth="5" strokeLinecap="round" />
+          <circle cx="32" cy="32" r="14" stroke="currentColor" strokeWidth="4.5" strokeOpacity="0.85" />
           <g transform={`rotate(${rotationDeg} 32 32)`}>
-            <path
-              d="M32 18 V5"
-              stroke="#fbbf24"
-              strokeWidth="5.5"
-              strokeLinecap="round"
-            />
+            <path d="M32 18 V5" stroke="#fbbf24" strokeWidth="5.5" strokeLinecap="round" />
             <path
               d="M25 11 L32 4 L39 11"
               stroke="#fbbf24"

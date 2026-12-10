@@ -2,15 +2,18 @@ import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { LocalPonto, RotaCompleta } from '../services/routingService';
 import { PONTOS_NEGROS_ANSR } from '../data/pontosNegrosPT';
-import { RADARES_SINCRO_PT } from '../data/radaresPT';
+import { RadarSINCRO } from '../data/radaresPT';
 
 interface MapViewProps {
   origem: LocalPonto | null;
   posicaoMoto?: { lat: number; lng: number } | null;
+  headingGraus?: number;
+  modoHeadingUp?: boolean;
   paragemIntermedia?: LocalPonto | null;
   destino: LocalPonto | null;
   rotas: RotaCompleta[];
   rotaAtivaId?: string;
+  listaRadares?: RadarSINCRO[];
   onSelectRota: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
   layoutTrigger?: any;
@@ -24,10 +27,13 @@ interface MapViewProps {
 export const FreeRideView: React.FC<MapViewProps> = ({
   origem,
   posicaoMoto,
+  headingGraus = 0,
+  modoHeadingUp = false,
   paragemIntermedia,
   destino,
   rotas,
   rotaAtivaId,
+  listaRadares = [],
   onSelectRota,
   onMapClick,
   layoutTrigger,
@@ -43,7 +49,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const layersRef = useRef<L.Layer[]>([]);
   const pontosNegrosLayersRef = useRef<L.Layer[]>([]);
   const radaresLayersRef = useRef<L.Layer[]>([]);
-  const motoMarkerRef = useRef<L.CircleMarker | null>(null);
+  const motoMarkerRef = useRef<L.Marker | null>(null);
   const hasFittedBoundsRef = useRef<string>('');
 
   useEffect(() => {
@@ -100,7 +106,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       mapInstanceRef.current?.invalidateSize();
     }, 120);
     return () => clearTimeout(timer);
-  }, [layoutTrigger]);
+  }, [layoutTrigger, modoHeadingUp]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -149,52 +155,64 @@ export const FreeRideView: React.FC<MapViewProps> = ({
 
     if (!mostrarRadares) return;
 
-    RADARES_SINCRO_PT.forEach((rad) => {
+    listaRadares.forEach((rad) => {
+      const isPessoal = rad.tipo === 'pessoal';
+      const isOsm = rad.tipo === 'osm_dinamico';
+      const cor = isPessoal ? '#a855f7' : isOsm ? '#38bdf8' : '#f59e0b';
+
       const marcadorRadar = L.circleMarker([rad.lat, rad.lng], {
         radius: 6.5,
-        fillColor: '#f59e0b',
+        fillColor: cor,
         color: '#ffffff',
         weight: 2,
         fillOpacity: 1,
       })
         .bindPopup(
           `<div style="font-family:sans-serif;min-width:170px;">
-            <strong style="color:#d97706;">📷 RADAR SINCRO (${rad.via})</strong><br/>
+            <strong style="color:#d97706;">📷 RADAR (${rad.via})</strong><br/>
             <span style="font-size:12px;">${rad.local}</span><br/>
-            <strong>Limite: ${rad.limiteKmh} km/h</strong> (${
-            rad.tipo === 'velocidade_media' ? 'Velocidade Média' : 'Radar Fixo'
-          })
+            <strong>Limite: ${rad.limiteKmh} km/h</strong>
           </div>`
         )
         .addTo(map);
 
       radaresLayersRef.current.push(marcadorRadar);
     });
-  }, [mostrarRadares]);
+  }, [mostrarRadares, listaRadares]);
 
+  // Marcador direcional da mota com bússola / heading
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !posicaoMoto) return;
 
+    const arrowSvg = `
+      <div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;transform:rotate(${headingGraus}deg);transition:transform 0.35s ease;">
+        <svg viewBox="0 0 40 40" width="36" height="36">
+          <circle cx="20" cy="20" r="17" fill="#020617" fill-opacity="0.88" stroke="#10b981" stroke-width="2.5"/>
+          <polygon points="20,6 30,29 20,23 10,29" fill="#10b981"/>
+        </svg>
+      </div>
+    `;
+
+    const icon = L.divIcon({
+      html: arrowSvg,
+      className: '',
+      iconSize: [36, 36],
+      iconAnchor: [18, 18],
+    });
+
     if (motoMarkerRef.current) {
       motoMarkerRef.current.setLatLng([posicaoMoto.lat, posicaoMoto.lng]);
+      motoMarkerRef.current.setIcon(icon);
     } else {
-      motoMarkerRef.current = L.circleMarker([posicaoMoto.lat, posicaoMoto.lng], {
-        radius: 10,
-        fillColor: '#10b981',
-        color: '#ffffff',
-        weight: 3,
-        fillOpacity: 1,
-      })
-        .bindPopup('<b>A tua Mota</b>')
-        .addTo(map);
+      motoMarkerRef.current = L.marker([posicaoMoto.lat, posicaoMoto.lng], { icon }).addTo(map);
     }
 
     if (seguirMoto) {
       const targetZoom = Math.max(map.getZoom(), 16);
       map.setView([posicaoMoto.lat, posicaoMoto.lng], targetZoom, { animate: true });
     }
-  }, [posicaoMoto, seguirMoto]);
+  }, [posicaoMoto, headingGraus, seguirMoto]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -255,7 +273,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     rotasOrdenadas.forEach((rota) => {
       const isAtiva = rota.id === rotaAtivaId;
       const polyline = L.polyline(rota.coordenadas, {
-        color: isAtiva ? '#38bdf8' : '#64748b',
+        color: isAtiva ? (rota.tipoVia === 'sinuosa' ? '#f59e0b' : '#38bdf8') : '#64748b',
         weight: isAtiva ? 7 : 5,
         opacity: isAtiva ? 0.95 : 0.45,
       }).addTo(map);
@@ -275,7 +293,25 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     }
   }, [origem, paragemIntermedia, destino, rotas, rotaAtivaId, onSelectRota, seguirMoto]);
 
-  return <div ref={mapContainerRef} className="w-full h-full min-h-[220px] z-0" />;
+  // Quando Heading-Up está ativo, o contentor expande (145%) e roda no sentido oposto ao rumo
+  const rotationStyle =
+    modoHeadingUp && seguirMoto
+      ? {
+          transform: `scale(1.45) rotate(${-headingGraus}deg)`,
+        }
+      : {
+          transform: 'scale(1) rotate(0deg)',
+        };
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-slate-950">
+      <div
+        ref={mapContainerRef}
+        style={rotationStyle}
+        className="w-full h-full min-h-[220px] z-0 map-heading-wrapper"
+      />
+    </div>
+  );
 };
 
 export default FreeRideView;

@@ -12,6 +12,7 @@ export interface RotaCandidata {
   tempoEstimadoMin: number;
   atrasoTransitoMin: number;
   temPortagens: boolean;
+  indiceSinuosidade?: number;
   incidentes?: string[];
   pontosNegrosCount?: number;
   pontosNegrosVias?: string[];
@@ -149,6 +150,7 @@ export async function avaliarRotasComIA(
         tempo_estimado_min: rota.tempoEstimadoMin,
         atraso_transito_min: rota.atrasoTransitoMin,
         tem_portagens: rota.temPortagens,
+        indice_sinuosidade: rota.indiceSinuosidade || 0,
         pontos_negros_ansr: rota.pontosNegrosCount || 0,
         vias_pontos_negros: rota.pontosNegrosVias || [],
         incidentes: rota.incidentes || [],
@@ -211,8 +213,8 @@ export async function avaliarRotasComIA(
     const veiculo = opcoes?.veiculo ?? 'mota';
     const tolerancia = opcoes?.toleranciaDesvioMinutos ?? 20;
 
-    const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária para motociclistas (${veiculo}) em Portugal.
-Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando tempo, pontos negros de sinistralidade ANSR (pontos_negros_ansr), tipo de estrada e condições meteorológicas previstas para a hora exata de passagem em cada ponto.
+    const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária para motociclistas (${veiculo}) em Portugal e Espanha.
+Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando tempo, sinuosidade (indice_sinuosidade), pontos negros de sinistralidade ANSR e condições meteorológicas previstas para a hora exata de passagem.
 Regras:
 1. Dá prioridade à segurança (evitar chuva intensa >3mm/h, vento forte >40km/h, nevoeiro e zonas com vários pontos negros ANSR), desde que o tempo extra esteja dentro da tolerância (${tolerancia} min) face à rota mais rápida.
 2. Responde ESTRITAMENTE em JSON válido:

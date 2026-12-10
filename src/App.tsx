@@ -8,6 +8,7 @@ import {
   Plus,
   MapPin,
   Upload,
+  Download,
   Volume2,
   VolumeX,
   ArrowLeft,
@@ -29,6 +30,10 @@ import {
   Fuel,
   Coffee,
   Bike,
+  Gauge,
+  Mountain,
+  Radio,
+  Wrench,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -43,12 +48,18 @@ import {
 } from './services/routingService';
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
 import {
+  calcularBearingGraus,
   calcularDistanciaMetros,
   distanciaMinimaARotaMetros,
   PONTOS_NEGROS_ANSR,
   PontoNegroANSR,
 } from './data/pontosNegrosPT';
-import { RADARES_SINCRO_PT, RadarSINCRO } from './data/radaresPT';
+import {
+  detetarRadaresNaRota,
+  procurarRadaresOSMNaRota,
+  RADARES_SINCRO_PT,
+  RadarSINCRO,
+} from './data/radaresPT';
 import { MARCAS_MOTA } from './data/marcasMota';
 import {
   converterGPXParaRotaCompleta,
@@ -56,6 +67,13 @@ import {
   RotaGPXSalva,
 } from './services/gpxService';
 import { ParagemRota, procurarParagensNaRota } from './services/poiRouteService';
+import { falarComIntercom } from './services/intercomAudioService';
+import {
+  descarregarFicheiroGPX,
+  PontoTelemetria,
+  resumirTelemetria,
+  ViagemGravada,
+} from './services/telemetryService';
 
 const LOCAIS_INICIAIS: LocalPonto[] = [
   {
@@ -90,10 +108,23 @@ export default function App() {
   const [excessoVelocidade, setExcessoVelocidade] = useState<number>(() =>
     Number(localStorage.getItem('excesso_velocidade_kmh') || 10)
   );
+
+  // Autonomia e Manutenção da Mota
+  const [autonomiaDepositoKm, setAutonomiaDepositoKm] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_autonomia_deposito') || 280)
+  );
+  const [kmDesdeAbastecimento, setKmDesdeAbastecimento] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_km_parcial') || 0)
+  );
+  const [kmDesdeLubrificacao, setKmDesdeLubrificacao] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_km_corrente') || 0)
+  );
+
   const [iaAtiva, setIaAtiva] = useState<boolean>(true);
   const [vozAtiva, setVozAtiva] = useState<boolean>(true);
   const [alertasPontosNegrosAtivos, setAlertasPontosNegrosAtivos] = useState<boolean>(true);
   const [alertasRadaresAtivos, setAlertasRadaresAtivos] = useState<boolean>(true);
+  const [modoHeadingUp, setModoHeadingUp] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
   const [mapaClaro, setMapaClaro] = useState<boolean>(false);
   const [wakeLockAtivo, setWakeLockAtivo] = useState<boolean>(false);
@@ -121,6 +152,32 @@ export default function App() {
     }
   });
 
+  // Histórico de viagens gravadas (Diário de Bordo / Blackbox)
+  const [viagensGravadas, setViagensGravadas] = useState<ViagemGravada[]>(() => {
+    try {
+      const saved = localStorage.getItem('motoatlas_viagens_gravadas');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Radares pessoais marcados pelo utilizador + radares OSM dinâmicos
+  const [radaresPessoais, setRadaresPessoais] = useState<RadarSINCRO[]>(() => {
+    try {
+      const saved = localStorage.getItem('motoatlas_radares_pessoais');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [radaresOsmRota, setRadaresOsmRota] = useState<RadarSINCRO[]>([]);
+
+  const todosRadaresAtivos = useMemo(
+    () => [...RADARES_SINCRO_PT, ...radaresPessoais, ...radaresOsmRota],
+    [radaresPessoais, radaresOsmRota]
+  );
+
   const [ecraAtivo, setEcraAtivo] = useState<'home' | 'pesquisa_ab' | 'mapa_rota' | 'definicoes'>('home');
 
   const [origemRota, setOrigemRota] = useState<LocalPonto>({
@@ -132,6 +189,8 @@ export default function App() {
     lat: 38.7845,
     lng: -9.3358,
   });
+  const [headingGpsGraus, setHeadingGpsGraus] = useState<number>(0);
+  const [altitudeGpsMetros, setAltitudeGpsMetros] = useState<number | null>(null);
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
@@ -145,6 +204,12 @@ export default function App() {
   const [modalParagensAberto, setModalParagensAberto] = useState<'combustivel' | 'cafe' | null>(null);
   const [paragensEncontradas, setParagensEncontradas] = useState<ParagemRota[]>([]);
   const [aProcurarParagens, setAProcurarParagens] = useState<boolean>(false);
+
+  // Gravação ativa de telemetria
+  const pontosGravacaoRef = useRef<PontoTelemetria[]>([]);
+  const inicioGravacaoTsRef = useRef<number>(Date.now());
+  const ultimaPosicaoRef = useRef<{ lat: number; lng: number } | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
@@ -182,8 +247,10 @@ export default function App() {
     [marcaMotaId]
   );
 
+  const autonomiaRestanteKm = Math.max(0, Math.round(autonomiaDepositoKm - kmDesdeAbastecimento));
+
   useEffect(() => {
-    const timer = setTimeout(() => setMostrarSplash(false), 2000);
+    const timer = setTimeout(() => setMostrarSplash(false), 1800);
     return () => clearTimeout(timer);
   }, []);
 
@@ -195,20 +262,30 @@ export default function App() {
     localStorage.setItem('motoatlas_rotas_gpx', JSON.stringify(rotasGpxSalvas));
   }, [rotasGpxSalvas]);
 
+  useEffect(() => {
+    localStorage.setItem('motoatlas_viagens_gravadas', JSON.stringify(viagensGravadas));
+  }, [viagensGravadas]);
+
+  useEffect(() => {
+    localStorage.setItem('motoatlas_radares_pessoais', JSON.stringify(radaresPessoais));
+  }, [radaresPessoais]);
+
+  useEffect(() => {
+    localStorage.setItem('motoatlas_km_parcial', String(kmDesdeAbastecimento));
+  }, [kmDesdeAbastecimento]);
+
+  useEffect(() => {
+    localStorage.setItem('motoatlas_km_corrente', String(kmDesdeLubrificacao));
+  }, [kmDesdeLubrificacao]);
+
   const falarTexto = useCallback(
     (texto: string) => {
-      if (!vozAtiva || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(texto);
-        utter.lang = 'pt-PT';
-        utter.rate = 1.02;
-        window.speechSynthesis.speak(utter);
-      } catch {}
+      falarComIntercom(texto, vozAtiva);
     },
     [vozAtiva]
   );
 
+  // WakeLock para manter ecrã sempre ligado durante a condução
   useEffect(() => {
     const gerirWakeLock = async () => {
       const nav = navigator as any;
@@ -254,12 +331,41 @@ export default function App() {
     if (modoAtivo === 'sem_portagens') {
       return rotas.find((r) => !r.temPortagens) || rotas[0];
     }
-    if (modoAtivo === 'nacionais' && rotas.length > 1) {
-      return rotas[1];
+    if (modoAtivo === 'sinuosa') {
+      return (
+        rotas.find((r) => r.tipoVia === 'sinuosa') ||
+        [...rotas].sort((a, b) => (b.indiceSinuosidade || 0) - (a.indiceSinuosidade || 0))[0]
+      );
     }
     return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
   }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
 
+  // Enriquecer rota selecionada com radares dinâmicos OSM (PT/ES)
+  useEffect(() => {
+    if (!rotaSelecionada || rotaSelecionada.coordenadas.length < 2) return;
+    let cancelado = false;
+
+    procurarRadaresOSMNaRota(rotaSelecionada.coordenadas).then((osmRadares) => {
+      if (cancelado || osmRadares.length === 0) return;
+      setRadaresOsmRota(osmRadares);
+      setRotas((prev) =>
+        prev.map((r) => ({
+          ...r,
+          radaresRota: detetarRadaresNaRota(r.coordenadas, [
+            ...RADARES_SINCRO_PT,
+            ...radaresPessoais,
+            ...osmRadares,
+          ]),
+        }))
+      );
+    });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [rotaSelecionada?.id]);
+
+  // Navegação turn-by-turn e recálculo automático fora da rota
   useEffect(() => {
     if (!emNavegacao || !rotaSelecionada || !posicaoGpsAtual || !destino) {
       setDistanciaAteManobraMetros(null);
@@ -316,7 +422,8 @@ export default function App() {
               lng: posicaoGpsAtual.lng,
             },
             destino,
-            paragemIntermedia
+            paragemIntermedia,
+            todosRadaresAtivos
           )
             .then((novasRotas) => {
               if (novasRotas.length > 0) {
@@ -342,9 +449,11 @@ export default function App() {
     paragemIntermedia,
     modoTrilhoGpxAtivo,
     aRecalcularRota,
+    todosRadaresAtivos,
     falarTexto,
   ]);
 
+  // Alerta de radares (SINCRO PT + Dinâmicos OSM PT/ES + Pessoais)
   useEffect(() => {
     if (!alertasRadaresAtivos || !posicaoGpsAtual || appEncerrada) {
       setRadarProximo(null);
@@ -353,7 +462,7 @@ export default function App() {
 
     let maisProximo: { radar: RadarSINCRO; distanciaMetros: number } | null = null;
 
-    for (const rad of RADARES_SINCRO_PT) {
+    for (const rad of todosRadaresAtivos) {
       const dist = calcularDistanciaMetros(
         posicaoGpsAtual.lat,
         posicaoGpsAtual.lng,
@@ -376,7 +485,7 @@ export default function App() {
       const tipoTxt =
         maisProximo.radar.tipo === 'velocidade_media'
           ? 'radar de velocidade média'
-          : 'radar fixo';
+          : 'radar';
       const acimaLimite = velocidadeAtualKmh > maisProximo.radar.limiteKmh + excessoVelocidade;
       falarTexto(
         `${acimaLimite ? 'Atenção, excesso de velocidade! ' : ''}Aproximação de ${tipoTxt} na ${
@@ -384,8 +493,17 @@ export default function App() {
         }, limite ${maisProximo.radar.limiteKmh} quilómetros por hora.`
       );
     }
-  }, [posicaoGpsAtual, alertasRadaresAtivos, appEncerrada, velocidadeAtualKmh, excessoVelocidade, falarTexto]);
+  }, [
+    posicaoGpsAtual,
+    alertasRadaresAtivos,
+    appEncerrada,
+    todosRadaresAtivos,
+    velocidadeAtualKmh,
+    excessoVelocidade,
+    falarTexto,
+  ]);
 
+  // Alerta de Pontos Negros ANSR
   useEffect(() => {
     if (!alertasPontosNegrosAtivos || !posicaoGpsAtual || appEncerrada) {
       setPontoNegroProximo(null);
@@ -412,10 +530,7 @@ export default function App() {
 
     setPontoNegroProximo(maisProximo);
 
-    if (
-      maisProximo &&
-      !pontosNegrosAnunciadosRef.current.has(maisProximo.ponto.id)
-    ) {
+    if (maisProximo && !pontosNegrosAnunciadosRef.current.has(maisProximo.ponto.id)) {
       pontosNegrosAnunciadosRef.current.add(maisProximo.ponto.id);
       falarTexto(
         `Atenção! Zona de ponto negro ANSR na ${maisProximo.ponto.via}, ${maisProximo.ponto.zona}. ${maisProximo.ponto.riscoMotociclistas}.`
@@ -423,6 +538,7 @@ export default function App() {
     }
   }, [posicaoGpsAtual, alertasPontosNegrosAtivos, appEncerrada, falarTexto]);
 
+  // Monitorização contínua GPS + Heading + Altitude + Odómetro + Blackbox
   useEffect(() => {
     if (appEncerrada || !navigator.geolocation) return;
 
@@ -432,16 +548,71 @@ export default function App() {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         };
+
+        // Calcular rumo (heading) por bússola GPS ou deslocamento entre coordenadas
+        if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)) {
+          setHeadingGpsGraus(Math.round(pos.coords.heading));
+        } else if (ultimaPosicaoRef.current) {
+          const distMov = calcularDistanciaMetros(
+            ultimaPosicaoRef.current.lat,
+            ultimaPosicaoRef.current.lng,
+            coords.lat,
+            coords.lng
+          );
+          if (distMov >= 4) {
+            setHeadingGpsGraus(
+              calcularBearingGraus(
+                ultimaPosicaoRef.current.lat,
+                ultimaPosicaoRef.current.lng,
+                coords.lat,
+                coords.lng
+              )
+            );
+          }
+        }
+
+        // Acumular odómetro de autonomia e manutenção
+        if (ultimaPosicaoRef.current) {
+          const deltaM = calcularDistanciaMetros(
+            ultimaPosicaoRef.current.lat,
+            ultimaPosicaoRef.current.lng,
+            coords.lat,
+            coords.lng
+          );
+          if (deltaM >= 5 && deltaM < 2000) {
+            const deltaKm = deltaM / 1000;
+            setKmDesdeAbastecimento((prev) => Number((prev + deltaKm).toFixed(2)));
+            setKmDesdeLubrificacao((prev) => Number((prev + deltaKm).toFixed(2)));
+          }
+        }
+        ultimaPosicaoRef.current = coords;
+
         setPosicaoGpsAtual(coords);
         if (typeof pos.coords.accuracy === 'number') {
           setPrecisaoGpsMetros(Math.round(pos.coords.accuracy));
         }
-        if (typeof pos.coords.speed === 'number' && pos.coords.speed >= 0) {
-          setVelocidadeAtualKmh(Math.round(pos.coords.speed * 3.6));
+        if (typeof pos.coords.altitude === 'number' && !Number.isNaN(pos.coords.altitude)) {
+          setAltitudeGpsMetros(Math.round(pos.coords.altitude));
+        }
+        const velKmh =
+          typeof pos.coords.speed === 'number' && pos.coords.speed >= 0
+            ? Math.round(pos.coords.speed * 3.6)
+            : 0;
+        setVelocidadeAtualKmh(velKmh);
+
+        // Registar ponto na Blackbox se em navegação
+        if (emNavegacao) {
+          pontosGravacaoRef.current.push({
+            lat: coords.lat,
+            lng: coords.lng,
+            alt: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : null,
+            speedKmh: velKmh,
+            timestampISO: new Date().toISOString(),
+          });
         }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 8000 }
+      { enableHighAccuracy: true, maximumAge: 1500, timeout: 8000 }
     );
 
     return () => {
@@ -450,10 +621,41 @@ export default function App() {
         watchIdRef.current = null;
       }
     };
-  }, [appEncerrada]);
+  }, [appEncerrada, emNavegacao]);
+
+  const finalizarEGuardarTelemetria = () => {
+    const viagem = resumirTelemetria(
+      destino?.nome || 'Passeio MotoAtlas',
+      pontosGravacaoRef.current,
+      inicioGravacaoTsRef.current
+    );
+    if (viagem && viagem.distanciaKm >= 0.2) {
+      setViagensGravadas((prev) => [viagem, ...prev].slice(0, 20));
+    }
+    pontosGravacaoRef.current = [];
+  };
+
+  const handleMarcarRadarPessoal = () => {
+    if (!posicaoGpsAtual) return;
+    const novoRadar: RadarSINCRO = {
+      id: `pessoal-${Date.now()}`,
+      via: 'Alerta Marcado',
+      local: `Ponto Guardado (${posicaoGpsAtual.lat.toFixed(4)}, ${posicaoGpsAtual.lng.toFixed(4)})`,
+      tipo: 'pessoal',
+      limiteKmh: limiteVia,
+      lat: posicaoGpsAtual.lat,
+      lng: posicaoGpsAtual.lng,
+      raioAlertaMetros: 550,
+    };
+    setRadaresPessoais((prev) => [novoRadar, ...prev]);
+    falarTexto(`Radar ou ponto de atenção gravado nesta posição com limite ${limiteVia}.`);
+  };
 
   const handleEncerrarApp = async () => {
     try {
+      if (emNavegacao) {
+        finalizarEGuardarTelemetria();
+      }
       if (watchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -549,10 +751,12 @@ export default function App() {
   };
 
   const abrirRotaGPX = (gpx: RotaGPXSalva) => {
-    const rotaCompleta = converterGPXParaRotaCompleta(gpx);
+    const rotaCompleta = converterGPXParaRotaCompleta(gpx, todosRadaresAtivos);
     const inicio = gpx.coordenadas[0];
     const fim = gpx.coordenadas[gpx.coordenadas.length - 1];
 
+    pontosGravacaoRef.current = [];
+    inicioGravacaoTsRef.current = Date.now();
     setModoTrilhoGpxAtivo(true);
     setParagemIntermedia(null);
     setOrigemRota({ nome: `Início: ${gpx.nome}`, lat: inicio[0], lng: inicio[1] });
@@ -637,7 +841,7 @@ export default function App() {
     setRotaManualId(null);
     setModoAtivo(iaAtiva ? 'ia' : 'rapida');
 
-    calcularRotasAlternativas(origemRota, destino, paragemIntermedia)
+    calcularRotasAlternativas(origemRota, destino, paragemIntermedia, todosRadaresAtivos)
       .then(async (rotasCalculadas) => {
         if (cancelado) return;
         setRotas(rotasCalculadas);
@@ -665,6 +869,27 @@ export default function App() {
     };
   }, [origemRota, destino, paragemIntermedia, geminiKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
 
+  // Gestos de deslize horizontal (Swipe para luvas entre Cockpit, Só Mapa e Ecrã Preto)
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartXRef.current = e.touches[0].clientX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartXRef.current === null || !emNavegacao) return;
+    const diffX = e.changedTouches[0].clientX - touchStartXRef.current;
+    touchStartXRef.current = null;
+
+    if (Math.abs(diffX) < 75) return;
+    if (diffX < -75) {
+      // Deslizar para a esquerda -> Modo Minimalista Preto OLED
+      setModoMinimalistaPreto(true);
+    } else if (diffX > 75) {
+      // Deslizar para a direita -> Volta ao Cockpit + Mapa
+      setModoMinimalistaPreto(false);
+      setSoMapaExpandido(false);
+    }
+  };
+
   // ============================================================================
   // SPLASH SCREEN PERSONALIZÁVEL POR MARCA DE MOTA
   // ============================================================================
@@ -680,7 +905,7 @@ export default function App() {
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               MotoAtlas{' '}
               <span style={{ color: marcaAtivaObj.corPrimaria }}>
-                {marcaMotaId === 'motoatlas' ? 'Solo' : marcaAtivaObj.nome}
+                {marcaMotaId === 'motoatlas' ? 'Premium' : marcaAtivaObj.nome}
               </span>
             </h1>
             <p
@@ -713,9 +938,9 @@ export default function App() {
           <MotoBrandLogo marcaId={marcaMotaId} size="lg" />
         </div>
         <div className="space-y-1">
-          <h1 className="text-2xl font-extrabold text-white">MotoAtlas Solo Encerrado</h1>
+          <h1 className="text-2xl font-extrabold text-white">MotoAtlas Premium Encerrado</h1>
           <p className="text-sm text-slate-400">
-            GPS, radares, alertas ANSR e guia por voz desligados para poupar bateria.
+            GPS, radares, alertas ANSR e intercomunicador desligados para poupar bateria.
           </p>
         </div>
         <button
@@ -732,9 +957,12 @@ export default function App() {
   }
 
   // ============================================================================
-  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS SOLO
+  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS PREMIUM
   // ============================================================================
   if (ecraAtivo === 'home') {
+    const alertaCorrente = kmDesdeLubrificacao >= 600;
+    const alertaReserva = autonomiaRestanteKm <= 45;
+
     return (
       <div className="min-h-screen w-full max-w-full bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-x-hidden overflow-y-auto">
         <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
@@ -745,7 +973,7 @@ export default function App() {
                 <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
                   MotoAtlas{' '}
                   <span style={{ color: marcaAtivaObj.corPrimaria }}>
-                    {marcaMotaId === 'motoatlas' ? 'Solo' : marcaAtivaObj.nome}
+                    {marcaMotaId === 'motoatlas' ? 'Premium' : marcaAtivaObj.nome}
                   </span>
                 </h1>
                 <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full shrink-0">
@@ -753,7 +981,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
-                {RADARES_SINCRO_PT.length} Radares SINCRO • {PONTOS_NEGROS_ANSR.length} Pontos Negros ANSR • GPX
+                Curvy Roads • Radares PT/ES • Heading-Up • Telemetria GPX • Offline SW
               </p>
             </div>
           </div>
@@ -773,7 +1001,7 @@ export default function App() {
               className="h-11 px-2.5 sm:px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm flex items-center gap-1.5"
             >
               <Settings className="w-4 h-4 text-amber-400" />
-              <span className="hidden sm:inline">Config & Marca</span>
+              <span className="hidden sm:inline">Config & Mota</span>
             </button>
 
             <button
@@ -795,7 +1023,7 @@ export default function App() {
                   <span className="truncate">Ir de Ponto A → B</span>
                 </div>
                 <div className="text-xs sm:text-sm text-sky-100 font-medium mt-0.5 truncate">
-                  Radares SINCRO, Pontos Negros ANSR, Paragens & Copiloto IA
+                  Estradas Sinuosas, Radares PT/ES, ANSR & Copiloto IA
                 </div>
               </div>
 
@@ -809,6 +1037,57 @@ export default function App() {
               >
                 Traçar Rota
               </button>
+            </div>
+
+            {/* Painel Rápido de Autonomia e Manutenção da Mota */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div
+                className={`rounded-2xl p-3 border flex items-center justify-between gap-2 ${
+                  alertaReserva
+                    ? 'bg-rose-950/70 border-rose-500'
+                    : 'bg-slate-900/90 border-slate-800'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
+                    <Fuel className="w-3.5 h-3.5" />
+                    <span>Autonomia</span>
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-white">
+                    ~{autonomiaRestanteKm} km
+                  </div>
+                </div>
+                <button
+                  onClick={() => setKmDesdeAbastecimento(0)}
+                  className="bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-[11px] px-2.5 py-2 rounded-xl shrink-0"
+                >
+                  Atestar
+                </button>
+              </div>
+
+              <div
+                className={`rounded-2xl p-3 border flex items-center justify-between gap-2 ${
+                  alertaCorrente
+                    ? 'bg-amber-950/70 border-amber-500'
+                    : 'bg-slate-900/90 border-slate-800'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold uppercase text-sky-400 flex items-center gap-1">
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span>Corrente</span>
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-white">
+                    {Math.round(kmDesdeLubrificacao)} / 600 km
+                  </div>
+                </div>
+                <button
+                  onClick={() => setKmDesdeLubrificacao(0)}
+                  className="bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-sky-300 font-extrabold text-[11px] px-2.5 py-2 rounded-xl shrink-0"
+                >
+                  Lubrifiquei
+                </button>
+              </div>
             </div>
 
             <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
@@ -942,20 +1221,21 @@ export default function App() {
                   }`}
                 >
                   {vozAtiva ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  <span>Voz</span>
+                  <span>Intercom</span>
                 </button>
               </div>
             </div>
 
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+            {/* Rotas GPX Importadas */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs sm:text-sm font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
+                <span className="text-xs font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
                   <Compass className="w-4 h-4 text-sky-400" />
-                  <span>Rotas GPX ({rotasGpxSalvas.length})</span>
+                  <span>Trilhos GPX ({rotasGpxSalvas.length})</span>
                 </span>
-                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[46px] active:scale-95 transition-transform">
-                  <Upload className="w-4 h-4" />
-                  <span>Carregar .GPX</span>
+                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs px-3 py-2 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[42px] active:scale-95 transition-transform">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Importar .GPX</span>
                   <input
                     type="file"
                     accept=".gpx,application/gpx+xml"
@@ -965,8 +1245,8 @@ export default function App() {
                 </label>
               </div>
 
-              {rotasGpxSalvas.length > 0 ? (
-                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+              {rotasGpxSalvas.length > 0 && (
+                <div className="space-y-1.5 max-h-28 overflow-y-auto pr-1">
                   {rotasGpxSalvas.map((gpx) => (
                     <div
                       key={gpx.id}
@@ -974,31 +1254,67 @@ export default function App() {
                     >
                       <button
                         onClick={() => abrirRotaGPX(gpx)}
-                        className="flex-1 text-left px-3 py-2.5 min-w-0"
+                        className="flex-1 text-left px-3 py-2 min-w-0"
                       >
-                        <div className="text-xs sm:text-sm font-extrabold text-sky-300 truncate">
+                        <div className="text-xs font-extrabold text-sky-300 truncate">
                           {gpx.nome}
                         </div>
-                        <div className="text-[11px] text-slate-400">
-                          {gpx.distanciaKm} km • Importado a {gpx.dataImportacao}
+                        <div className="text-[10px] text-slate-400">
+                          {gpx.distanciaKm} km • {gpx.dataImportacao}
                         </div>
                       </button>
                       <button
                         onClick={() =>
                           setRotasGpxSalvas((prev) => prev.filter((item) => item.id !== gpx.id))
                         }
-                        title="Eliminar GPX"
-                        className="px-3 py-3 text-slate-400 hover:text-rose-400 border-l border-slate-700"
+                        className="px-2.5 py-2.5 text-slate-400 hover:text-rose-400 border-l border-slate-700"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Diário de Bordo / Telemetria Gravada (Exportar GPX) */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase text-emerald-400 flex items-center gap-1.5">
+                  <Gauge className="w-4 h-4" />
+                  <span>Diário de Bordo ({viagensGravadas.length})</span>
+                </span>
+                <span className="text-[10px] text-slate-400">Gravação automática</span>
+              </div>
+
+              {viagensGravadas.length > 0 ? (
+                <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                  {viagensGravadas.map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center justify-between bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-2 gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-white truncate">{v.nome}</div>
+                        <div className="text-[10px] text-slate-300">
+                          {v.distanciaKm} km • {v.duracaoMin}m • Méd {v.velocidadeMediaKmh} km/h
+                          {v.altitudeMaxM ? ` • Alt ${v.altitudeMaxM}m` : ''}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => descarregarFicheiroGPX(v)}
+                        title="Descarregar GPX"
+                        className="bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 font-extrabold text-[11px] px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>.GPX</span>
                       </button>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Importa ficheiros <strong className="text-sky-300">.gpx</strong> para seguir
-                  trilhos personalizados no Cockpit com alertas de radares e ANSR.
+                <p className="text-[11px] text-slate-400">
+                  Os teus passeios são gravados automaticamente com altitude e velocidades para exportares em <strong className="text-emerald-300">.GPX</strong>.
                 </p>
               )}
             </div>
@@ -1042,7 +1358,7 @@ export default function App() {
               autoFocus
               value={queryPesquisa}
               onChange={(e) => setQueryPesquisa(e.target.value)}
-              placeholder="Escreve a morada, café, serra..."
+              placeholder="Escreve a morada, serra, Córdoba, Zafra..."
               className="w-full h-14 rounded-2xl pl-4 pr-10 text-base sm:text-lg font-bold"
             />
             {queryPesquisa && (
@@ -1072,7 +1388,7 @@ export default function App() {
         {sugestoesPesquisa.length > 0 ? (
           <div className="space-y-2">
             <div className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Resultados encontrados (toca para calcular rota IA):
+              Resultados encontrados (toca para calcular rota):
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {sugestoesPesquisa.map((item, idx) => (
@@ -1120,7 +1436,7 @@ export default function App() {
   }
 
   // ============================================================================
-  // ECRÃ 3: DEFINIÇÕES DO COPILOTO IA & PERSONALIZAÇÃO DA MARCA DA MOTA
+  // ECRÃ 3: DEFINIÇÕES DA MOTA, AUTONOMIA & COPILOTO IA
   // ============================================================================
   if (ecraAtivo === 'definicoes') {
     return (
@@ -1129,6 +1445,7 @@ export default function App() {
           onSubmit={(e) => {
             e.preventDefault();
             localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
+            localStorage.setItem('motoatlas_autonomia_deposito', String(autonomiaDepositoKm));
             localStorage.setItem('gemini_api_key', geminiKey.trim());
             localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
             setEcraAtivo('home');
@@ -1138,7 +1455,7 @@ export default function App() {
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
               <Bike className="w-5 h-5 text-amber-400" />
-              <span>Personalização da Mota & Copiloto IA</span>
+              <span>Configuração da Mota & Copiloto IA</span>
             </h2>
             <button
               type="button"
@@ -1160,7 +1477,7 @@ export default function App() {
                   localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
                   setEcraAtivo('home');
                   setMostrarSplash(true);
-                  setTimeout(() => setMostrarSplash(false), 2000);
+                  setTimeout(() => setMostrarSplash(false), 1800);
                 }}
                 className="text-xs font-extrabold text-sky-300 underline"
               >
@@ -1168,7 +1485,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
               {MARCAS_MOTA.map((marca) => {
                 const selecionada = marcaMotaId === marca.id;
                 return (
@@ -1190,26 +1507,39 @@ export default function App() {
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-400">
-              Podes substituir qualquer imagem na pasta <code className="text-amber-300">public/logos/</code> antes de fazer upload para o GitHub.
-            </p>
           </div>
 
-          <div className="space-y-1.5 pt-2 border-t border-slate-800">
-            <label className="text-sm font-bold text-slate-200">
-              Google Gemini API Key (opcional)
-            </label>
-            <input
-              type="password"
-              value={geminiKey}
-              onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder="AIzaSy..."
-              className="w-full rounded-xl px-4 py-3 text-base"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+            <div className="space-y-1">
+              <label className="text-xs font-extrabold text-slate-200">
+                Autonomia Total do Depósito (km)
+              </label>
+              <input
+                type="number"
+                min={80}
+                max={700}
+                value={autonomiaDepositoKm}
+                onChange={(e) => setAutonomiaDepositoKm(Number(e.target.value))}
+                className="w-full rounded-xl px-3 py-2.5 text-base"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-extrabold text-slate-200">
+                Google Gemini API Key (opcional)
+              </label>
+              <input
+                type="password"
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder="AIzaSy..."
+                className="w-full rounded-xl px-3 py-2.5 text-base"
+              />
+            </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-sm font-bold text-slate-200">
+          <div className="space-y-1">
+            <label className="text-xs font-extrabold text-slate-200">
               Desvio máximo aceitável para evitar chuva/pontos negros: {toleranciaDesvioMin} min
             </label>
             <input
@@ -1244,7 +1574,7 @@ export default function App() {
   }
 
   // ============================================================================
-  // DADOS DA MANOBRA ATIVA
+  // DADOS DA MANOBRA ATIVA E PROGRESSO DA VIAGEM
   // ============================================================================
   const passosLista = rotaSelecionada?.passos || [];
   const passoAtual = passosLista[indicePassoAtivo] || passosLista[0];
@@ -1252,6 +1582,11 @@ export default function App() {
   const limiteVia = radarProximo ? radarProximo.radar.limiteKmh : passoAtual?.limiteViaKmh ?? 50;
   const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
   const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
+
+  const percentagemConcluida =
+    passosLista.length > 1
+      ? Math.min(100, Math.round((indicePassoAtivo / (passosLista.length - 1)) * 100))
+      : 0;
 
   const isRotundaAtual = isManobraRotunda(passoAtual?.tipoManobra, passoAtual?.modificador);
   const etiquetaSaidaRotunda =
@@ -1279,7 +1614,7 @@ export default function App() {
       : '';
     const msgRad =
       rotaSelecionada && rotaSelecionada.radaresRota.length > 0
-        ? `${rotaSelecionada.radaresRota.length} radares SINCRO no trajeto.`
+        ? `${rotaSelecionada.radaresRota.length} radares detetados no trajeto.`
         : '';
     const msgPn =
       rotaSelecionada && rotaSelecionada.pontosNegrosRota.length > 0
@@ -1308,43 +1643,62 @@ export default function App() {
   if (emNavegacao && rotaSelecionada && modoMinimalistaPreto) {
     return (
       <div
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
         onClick={() => setModoMinimalistaPreto(false)}
         className="fixed inset-0 z-[5000] bg-black text-white p-4 sm:p-6 flex flex-col justify-between select-none cursor-pointer"
       >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
-            <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-400 truncate">
-              {destino?.nome}
-            </span>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
+              <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-400 truncate">
+                {destino?.nome}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {altitudeGpsMetros !== null && (
+                <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl border border-zinc-800 text-xs font-bold text-zinc-300">
+                  <Mountain className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{altitudeGpsMetros}m</span>
+                </div>
+              )}
+
+              <div
+                className={`px-3 py-1 rounded-xl border text-center ${
+                  emExcesso
+                    ? 'border-rose-500 text-rose-400 animate-pulse'
+                    : 'border-zinc-800 text-white'
+                }`}
+              >
+                <span className="text-lg font-black">{velocidadeAtualKmh}</span>
+                <span className="text-[10px] text-zinc-400 ml-1">KM/H</span>
+              </div>
+
+              <div className="w-10 h-10 rounded-full bg-white border-4 border-rose-600 flex items-center justify-center">
+                <span className="text-sm font-black text-black">{limiteVia}</span>
+              </div>
+
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setModoMinimalistaPreto(false);
+                }}
+                className="h-10 px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-extrabold text-zinc-200 flex items-center gap-1.5"
+              >
+                <Layers className="w-4 h-4 text-sky-400" />
+                <span>Cockpit + Mapa</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          {/* Barra de Progresso Visual da Viagem */}
+          <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
             <div
-              className={`px-3 py-1 rounded-xl border text-center ${
-                emExcesso
-                  ? 'border-rose-500 text-rose-400 animate-pulse'
-                  : 'border-zinc-800 text-white'
-              }`}
-            >
-              <span className="text-lg font-black">{velocidadeAtualKmh}</span>
-              <span className="text-[10px] text-zinc-400 ml-1">KM/H</span>
-            </div>
-
-            <div className="w-10 h-10 rounded-full bg-white border-4 border-rose-600 flex items-center justify-center">
-              <span className="text-sm font-black text-black">{limiteVia}</span>
-            </div>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setModoMinimalistaPreto(false);
-              }}
-              className="h-10 px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-extrabold text-zinc-200 flex items-center gap-1.5"
-            >
-              <Layers className="w-4 h-4 text-sky-400" />
-              <span>Cockpit + Mapa</span>
-            </button>
+              className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500"
+              style={{ width: `${percentagemConcluida}%` }}
+            />
           </div>
         </div>
 
@@ -1360,11 +1714,9 @@ export default function App() {
               <Camera className="w-7 h-7 text-amber-300 shrink-0" />
               <div className="min-w-0">
                 <div className="text-xs sm:text-sm font-black uppercase text-amber-300">
-                  📷 RADAR SINCRO ({radarProximo.radar.via}) • A {radarProximo.distanciaMetros} m • LIMITE {radarProximo.radar.limiteKmh} KM/H
+                  📷 RADAR ({radarProximo.radar.via}) • A {radarProximo.distanciaMetros} m • LIMITE {radarProximo.radar.limiteKmh} KM/H
                 </div>
-                <div className="text-xs text-white truncate">
-                  {radarProximo.radar.local} ({radarProximo.radar.tipo === 'velocidade_media' ? 'Velocidade Média' : 'Radar Fixo'})
-                </div>
+                <div className="text-xs text-white truncate">{radarProximo.radar.local}</div>
               </div>
             </div>
           </div>
@@ -1442,7 +1794,7 @@ export default function App() {
               {rotaSelecionada.distanciaKm} km • Chegada {horaChegadaPrevista}
             </span>
             <span className="text-[11px] text-zinc-500 hidden sm:inline">
-              (Toca no ecrã para ver o mapa)
+              (Toca ou desliza para ver o mapa)
             </span>
           </div>
         </div>
@@ -1454,12 +1806,17 @@ export default function App() {
   // ECRÃ 4B: COCKPIT FIXO + MAPA SEMPRE VISÍVEL (SPLIT-SCREEN LANDSCAPE)
   // ============================================================================
   return (
-    <div className="fixed inset-0 w-screen h-screen bg-slate-950 flex flex-col sm:flex-row overflow-hidden select-none">
+    <div
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="fixed inset-0 w-screen h-screen bg-slate-950 flex flex-col sm:flex-row overflow-hidden select-none"
+    >
       {!soMapaExpandido && (
         <aside className="w-full sm:w-[48%] md:w-[46%] max-h-[58vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
           <div className="p-2 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-1.5 shrink-0">
             <button
               onClick={() => {
+                if (emNavegacao) finalizarEGuardarTelemetria();
                 setEmNavegacao(false);
                 setEcraAtivo('home');
               }}
@@ -1473,15 +1830,24 @@ export default function App() {
               <div className="text-[11px] font-extrabold uppercase text-amber-400 truncate">
                 {destino?.nome || 'Toca no mapa'}
               </div>
-              {wakeLockAtivo && emNavegacao && (
-                <div className="text-[9px] font-bold text-emerald-400 leading-none">
-                  ● Ecrã Ativo
-                </div>
-              )}
+              <div className="flex items-center justify-center gap-2 text-[9px] font-bold leading-none">
+                {wakeLockAtivo && emNavegacao && (
+                  <span className="text-emerald-400">● Ecrã Ativo</span>
+                )}
+                {emNavegacao && (
+                  <span className="text-rose-400 flex items-center gap-0.5">
+                    <Radio className="w-2.5 h-2.5 animate-pulse" /> REC GPX
+                  </span>
+                )}
+                {altitudeGpsMetros !== null && (
+                  <span className="text-sky-300">{altitudeGpsMetros}m alt</span>
+                )}
+              </div>
             </div>
 
             <button
               onClick={() => {
+                if (emNavegacao) finalizarEGuardarTelemetria();
                 setEmNavegacao(false);
                 setEcraAtivo('pesquisa_ab');
               }}
@@ -1499,6 +1865,16 @@ export default function App() {
               <span>Sair</span>
             </button>
           </div>
+
+          {/* Barra de Progresso Visual da Viagem */}
+          {emNavegacao && rotaSelecionada && (
+            <div className="w-full h-1.5 bg-slate-950 shrink-0">
+              <div
+                className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
+                style={{ width: `${percentagemConcluida}%` }}
+              />
+            </div>
+          )}
 
           {aRecalcularRota && (
             <div className="mx-2.5 mt-2 bg-amber-500/20 border border-amber-400 rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs font-extrabold text-amber-200 animate-pulse shrink-0">
@@ -1518,10 +1894,10 @@ export default function App() {
               <Camera className="w-5 h-5 text-amber-300 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-black uppercase text-amber-300 truncate">
-                  📷 RADAR SINCRO ({radarProximo.radar.via}) • {radarProximo.distanciaMetros} m • {radarProximo.radar.limiteKmh} KM/H
+                  📷 RADAR ({radarProximo.radar.via}) • {radarProximo.distanciaMetros} m • {radarProximo.radar.limiteKmh} KM/H
                 </div>
                 <div className="text-[11px] font-medium text-white truncate">
-                  {radarProximo.radar.local} ({radarProximo.radar.tipo === 'velocidade_media' ? 'Velocidade Média' : 'Fixo'})
+                  {radarProximo.radar.local}
                 </div>
               </div>
             </div>
@@ -1545,7 +1921,7 @@ export default function App() {
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
               <div
                 onClick={() => setModoMinimalistaPreto(true)}
-                title="Toca para abrir o modo minimalista sobre fundo preto"
+                title="Toca ou desliza para abrir o modo minimalista sobre fundo preto"
                 className="bg-gradient-to-r from-sky-900/90 to-slate-800 hover:from-sky-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-2 cursor-pointer active:scale-[0.99] transition-transform"
               >
                 <div className="flex items-center gap-3">
@@ -1643,25 +2019,33 @@ export default function App() {
                     </span>
                   </div>
                   <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
-                    {radarProximo ? 'Radar SINCRO' : `Limite (+${excessoVelocidade})`}
+                    {radarProximo ? 'Radar Ativo' : `Limite (+${excessoVelocidade})`}
                   </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              {/* Ações Rápidas Glove-Friendly: Gasolina, Café e Marcar Radar */}
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   onClick={() => handleAbrirParagensRota('combustivel')}
-                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-extrabold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 min-h-[38px]"
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[42px]"
                 >
-                  <Fuel className="w-4 h-4" />
-                  <span>Gasolina na Rota</span>
+                  <Fuel className="w-3.5 h-3.5" />
+                  <span>Gasolina</span>
                 </button>
                 <button
                   onClick={() => handleAbrirParagensRota('cafe')}
-                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-extrabold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 min-h-[38px]"
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[42px]"
                 >
-                  <Coffee className="w-4 h-4" />
-                  <span>Café na Rota</span>
+                  <Coffee className="w-3.5 h-3.5" />
+                  <span>Café</span>
+                </button>
+                <button
+                  onClick={handleMarcarRadarPessoal}
+                  className="bg-purple-950/80 hover:bg-purple-900 border border-purple-500/70 text-purple-200 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[42px]"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>+Radar</span>
                 </button>
               </div>
 
@@ -1719,7 +2103,7 @@ export default function App() {
                     <div className="text-[10px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
                       <Flag className="w-3 h-3" />
                       <span>
-                        Passo {indicePassoAtivo + 1}/{passosLista.length} • Destino
+                        Passo {indicePassoAtivo + 1}/{passosLista.length} ({percentagemConcluida}%)
                       </span>
                     </div>
                     <div className="text-xs font-bold text-white truncate">{destino?.nome}</div>
@@ -1737,19 +2121,20 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={avancarProximoPasso}
-                    className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 font-extrabold text-xs py-2.5 rounded-xl min-h-[42px] flex items-center justify-center gap-1"
+                    className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 font-extrabold text-xs py-2.5 rounded-xl min-h-[46px] flex items-center justify-center gap-1"
                   >
-                    <span>Próx. Curva ({indicePassoAtivo + 1}/{passosLista.length})</span>
+                    <span>Próx. Curva</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => {
                       window.speechSynthesis?.cancel();
+                      finalizarEGuardarTelemetria();
                       setEmNavegacao(false);
                     }}
-                    className="bg-rose-600/90 hover:bg-rose-500 text-white font-extrabold text-xs py-2.5 rounded-xl min-h-[42px]"
+                    className="bg-rose-600/90 hover:bg-rose-500 text-white font-extrabold text-xs py-2.5 rounded-xl min-h-[46px]"
                   >
-                    Terminar Rota
+                    Terminar & Guardar GPX
                   </button>
                 </div>
               </div>
@@ -1765,7 +2150,10 @@ export default function App() {
                 decisaoIA={decisaoIA}
                 carregandoIA={carregandoIA}
                 rotaSelecionada={rotaSelecionada}
+                autonomiaRestanteKm={autonomiaRestanteKm}
                 onIniciarNavegacao={() => {
+                  pontosGravacaoRef.current = [];
+                  inicioGravacaoTsRef.current = Date.now();
                   setIndicePassoAtivo(0);
                   setSeguirMotoNoMapa(true);
                   setEmNavegacao(true);
@@ -1779,7 +2167,7 @@ export default function App() {
               <MapPin className="w-8 h-8 text-amber-400" />
               <div className="text-sm font-extrabold text-white">
                 {carregandoRotas
-                  ? 'A calcular alternativas, radares SINCRO, pontos negros e clima...'
+                  ? 'A calcular curvas, radares PT/ES, pontos negros e clima...'
                   : 'Toca em qualquer ponto do mapa para marcar o destino'}
               </div>
             </div>
@@ -1842,10 +2230,13 @@ export default function App() {
         <FreeRideView
           origem={origemRota}
           posicaoMoto={posicaoGpsAtual}
+          headingGraus={headingGpsGraus}
+          modoHeadingUp={modoHeadingUp}
           paragemIntermedia={paragemIntermedia}
           destino={destino}
           rotas={rotas}
           rotaAtivaId={rotaSelecionada?.id}
+          listaRadares={todosRadaresAtivos}
           onSelectRota={(id) => setRotaManualId(id)}
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
           modoClaro={mapaClaro}
@@ -1864,10 +2255,22 @@ export default function App() {
           }}
         />
 
-        <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+        <div className="absolute top-3 right-3 z-[1000] flex items-center gap-1.5 sm:gap-2">
+          <button
+            onClick={() => setModoHeadingUp(!modoHeadingUp)}
+            title={modoHeadingUp ? 'Orientação: Sentido da Marcha (Heading-Up)' : 'Orientação: Norte Fixo'}
+            className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
+              modoHeadingUp
+                ? 'border-sky-400 text-sky-300'
+                : 'border-slate-600 text-slate-400'
+            }`}
+          >
+            <Compass className="w-5 h-5" />
+          </button>
+
           <button
             onClick={() => setAlertasRadaresAtivos(!alertasRadaresAtivos)}
-            title="Mostrar/Ocultar Radares SINCRO"
+            title="Mostrar/Ocultar Radares PT/ES"
             className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
               alertasRadaresAtivos
                 ? 'border-amber-500 text-amber-400'
@@ -1912,7 +2315,7 @@ export default function App() {
 
           <button
             onClick={() => setSoMapaExpandido(!soMapaExpandido)}
-            className="h-12 px-4 rounded-2xl bg-slate-900/95 border-2 border-amber-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-2 shadow-xl"
+            className="h-12 px-3.5 sm:px-4 rounded-2xl bg-slate-900/95 border-2 border-amber-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-2 shadow-xl"
           >
             {soMapaExpandido ? (
               <>

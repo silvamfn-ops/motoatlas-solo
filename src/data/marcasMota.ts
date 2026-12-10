@@ -14,7 +14,7 @@ export const MARCAS_MOTA: MarcaMotaConfig[] = [
     logoPath: './logos/motoatlas.png',
     corPrimaria: '#38bdf8',
     corSecundaria: '#f59e0b',
-    lema: 'Cockpit • Radares SINCRO • Copiloto IA',
+    lema: 'Cockpit Premium • Curvas • Radares PT/ES',
   },
   {
     id: 'honda',

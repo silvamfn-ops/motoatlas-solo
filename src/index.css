@@ -55,6 +55,12 @@ select option {
   filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(92%) saturate(85%);
 }
 
+/* Rotação suave Heading-Up do contentor do mapa */
+.map-heading-wrapper {
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center center;
+}
+
 @keyframes pulseSlow {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.03); opacity: 0.92; }

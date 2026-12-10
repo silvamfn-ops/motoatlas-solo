@@ -311,6 +311,22 @@ export function calcularDistanciaMetros(
   return Math.round(R * c);
 }
 
+export function calcularBearingGraus(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const dLng = toRad(lng2 - lng1);
+  const y = Math.sin(dLng) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLng);
+  return (Math.round(toDeg(Math.atan2(y, x))) + 360) % 360;
+}
+
 export function distanciaMinimaARotaMetros(
   lat: number,
   lng: number,

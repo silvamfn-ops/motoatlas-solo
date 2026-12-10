@@ -1,6 +1,15 @@
 import { extrairPontosAmostragem, RotaCandidata } from './aiRouteService';
-import { detetarPontosNegrosNaRota, PontoNegroANSR } from '../data/pontosNegrosPT';
-import { detetarRadaresNaRota, RadarSINCRO } from '../data/radaresPT';
+import {
+  calcularBearingGraus,
+  calcularDistanciaMetros,
+  detetarPontosNegrosNaRota,
+  PontoNegroANSR,
+} from '../data/pontosNegrosPT';
+import {
+  detetarRadaresNaRota,
+  RadarSINCRO,
+  RADARES_SINCRO_PT,
+} from '../data/radaresPT';
 
 export interface LocalPonto {
   nome: string;
@@ -28,7 +37,7 @@ export interface PassoNavegacao {
 
 export interface RotaCompleta extends RotaCandidata {
   coordenadas: Array<[number, number]>;
-  tipoVia: 'rapida' | 'sem_portagens' | 'nacionais';
+  tipoVia: 'rapida' | 'sem_portagens' | 'sinuosa';
   passos: PassoNavegacao[];
   pontosNegrosRota: PontoNegroANSR[];
   radaresRota: RadarSINCRO[];
@@ -95,7 +104,7 @@ function traduzirManobraOSRM(type?: string, modifier?: string, exit?: number): s
 
 function estimarLimiteViaPortugal(ref?: string, name?: string): number {
   const texto = `${ref || ''} ${name || ''}`.toUpperCase();
-  if (/\bA\d+\b/.test(texto) || texto.includes('AUTOESTRADA')) return 120;
+  if (/\bA\d+\b/.test(texto) || texto.includes('AUTOESTRADA') || texto.includes('AUTOVÍA')) return 120;
   if (/\bIC\d+\b/.test(texto) || /\bIP\d+\b/.test(texto)) return 100;
   if (/\bN\d+\b/.test(texto) || /\bEN\d+\b/.test(texto) || /\bER\d+\b/.test(texto)) return 90;
   return 50;
@@ -170,10 +179,31 @@ function extrairFaixasPasso(step: any): FaixaVia[] {
   return [{ direcao: 'straight', ativa: true }];
 }
 
+// Calcula índice de sinuosidade (0 a 100) medindo variações angulares acumuladas por km
+function calcularIndiceSinuosidade(coords: Array<[number, number]>, distanciaKm: number): number {
+  if (coords.length < 6 || distanciaKm <= 0) return 10;
+  let anguloAcumulado = 0;
+  let prevBearing = calcularBearingGraus(coords[0][0], coords[0][1], coords[2][0], coords[2][1]);
+
+  for (let i = 2; i < coords.length - 2; i += 2) {
+    const b = calcularBearingGraus(coords[i][0], coords[i][1], coords[i + 2][0], coords[i + 2][1]);
+    let diff = Math.abs(b - prevBearing);
+    if (diff > 180) diff = 360 - diff;
+    if (diff > 8 && diff < 140) {
+      anguloAcumulado += diff;
+    }
+    prevBearing = b;
+  }
+
+  const grausPorKm = anguloAcumulado / Math.max(1, distanciaKm);
+  return Math.min(99, Math.max(12, Math.round((grausPorKm / 45) * 100)));
+}
+
 export async function calcularRotasAlternativas(
   origem: LocalPonto,
   destino: LocalPonto,
-  paragemIntermedia?: LocalPonto | null
+  paragemIntermedia?: LocalPonto | null,
+  listaRadaresBase: RadarSINCRO[] = RADARES_SINCRO_PT
 ): Promise<RotaCompleta[]> {
   const horaPartida = new Date();
   const rotas: RotaCompleta[] = [];
@@ -182,12 +212,25 @@ export async function calcularRotasAlternativas(
     ? `${origem.lng},${origem.lat};${paragemIntermedia.lng},${paragemIntermedia.lat};${destino.lng},${destino.lat}`
     : `${origem.lng},${origem.lat};${destino.lng},${destino.lat}`;
 
+  // Ponto de desvio panorâmico para gerar alternativa real de estradas secundárias/sinuosas
+  const midLat = (origem.lat + destino.lat) / 2;
+  const midLng = (origem.lng + destino.lng) / 2;
+  const dLat = destino.lat - origem.lat;
+  const dLng = destino.lng - origem.lng;
+  const curvyViaLat = midLat - dLng * 0.14;
+  const curvyViaLng = midLng + dLat * 0.14;
+  const coordsCurvyParam = paragemIntermedia
+    ? coordsParam
+    : `${origem.lng},${origem.lat};${curvyViaLng.toFixed(5)},${curvyViaLat.toFixed(5)};${destino.lng},${destino.lat}`;
+
   const urlPrincipal = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson&alternatives=true&steps=true`;
   const urlSemPortagens = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson&exclude=toll&steps=true`;
+  const urlSinuosa = `https://router.project-osrm.org/route/v1/driving/${coordsCurvyParam}?overview=full&geometries=geojson&exclude=motorway,toll&steps=true`;
 
-  const [resPrincipal, resSemPortagens] = await Promise.allSettled([
+  const [resPrincipal, resSemPortagens, resSinuosa] = await Promise.allSettled([
     fetch(urlPrincipal).then((r) => r.json()),
     fetch(urlSemPortagens).then((r) => r.json()),
+    fetch(urlSinuosa).then((r) => r.json()),
   ]);
 
   const processarRotaOSRM = (
@@ -195,7 +238,7 @@ export async function calcularRotasAlternativas(
     id: string,
     labelPrefix: string,
     temPortagens: boolean,
-    tipoVia: 'rapida' | 'sem_portagens' | 'nacionais'
+    tipoVia: 'rapida' | 'sem_portagens' | 'sinuosa'
   ): RotaCompleta => {
     const coordsLatLng: Array<[number, number]> = route.geometry.coordinates.map(
       (c: [number, number]) => [c[1], c[0]]
@@ -203,6 +246,7 @@ export async function calcularRotasAlternativas(
     const coordsObj = coordsLatLng.map(([lat, lng]) => ({ lat, lng }));
     const distanciaKm = Math.max(1, Math.round(route.distance / 1000));
     const tempoEstimadoMin = Math.max(1, Math.round(route.duration / 60));
+    const indiceSinuosidade = calcularIndiceSinuosidade(coordsLatLng, distanciaKm);
 
     const stepsRaw = (route.legs || []).flatMap((leg: any) => leg.steps || []);
 
@@ -257,7 +301,7 @@ export async function calcularRotasAlternativas(
       vias.length > 0 ? `${prefixoParagem}Via ${vias.join(', ')}` : `${prefixoParagem}${labelPrefix}`;
 
     const pontosNegrosRota = detetarPontosNegrosNaRota(coordsLatLng);
-    const radaresRota = detetarRadaresNaRota(coordsLatLng);
+    const radaresRota = detetarRadaresNaRota(coordsLatLng, listaRadaresBase);
     const viasPontosNegros = Array.from(new Set(pontosNegrosRota.map((p) => p.via)));
 
     return {
@@ -267,6 +311,7 @@ export async function calcularRotasAlternativas(
       tempoEstimadoMin,
       atrasoTransitoMin: 0,
       temPortagens,
+      indiceSinuosidade,
       incidentes: [],
       coordenadas: coordsLatLng,
       tipoVia,
@@ -282,11 +327,6 @@ export async function calcularRotasAlternativas(
   if (resPrincipal.status === 'fulfilled' && resPrincipal.value?.routes?.length > 0) {
     const r0 = resPrincipal.value.routes[0];
     rotas.push(processarRotaOSRM(r0, 'rota_rapida', 'Trajeto Principal', true, 'rapida'));
-
-    if (resPrincipal.value.routes.length > 1) {
-      const r1 = resPrincipal.value.routes[1];
-      rotas.push(processarRotaOSRM(r1, 'rota_alt_1', 'Estradas Nacionais / Alternativa', true, 'nacionais'));
-    }
   }
 
   if (resSemPortagens.status === 'fulfilled' && resSemPortagens.value?.routes?.length > 0) {
@@ -308,6 +348,33 @@ export async function calcularRotasAlternativas(
         )
       );
     }
+  }
+
+  // Rota Sinuosa (Curvy Roads)
+  if (resSinuosa.status === 'fulfilled' && resSinuosa.value?.routes?.length > 0) {
+    const rCurvy = resSinuosa.value.routes[0];
+    rotas.push(
+      processarRotaOSRM(
+        rCurvy,
+        'rota_sinuosa',
+        'Estradas Sinuosas / Passeio',
+        false,
+        'sinuosa'
+      )
+    );
+  } else if (
+    resPrincipal.status === 'fulfilled' &&
+    resPrincipal.value?.routes?.length > 1
+  ) {
+    rotas.push(
+      processarRotaOSRM(
+        resPrincipal.value.routes[1],
+        'rota_sinuosa',
+        'Estradas Sinuosas / Alternativa',
+        false,
+        'sinuosa'
+      )
+    );
   }
 
   return rotas;

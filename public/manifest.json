@@ -1,7 +1,7 @@
 {
-  "name": "MotoAtlas Solo",
+  "name": "MotoAtlas Solo Premium",
   "short_name": "MotoAtlas",
-  "description": "GPS Individual, Radares SINCRO, Pontos Negros ANSR, GPX & Copiloto IA para Motociclistas",
+  "description": "Cockpit Premium para Motociclistas: Estradas Sinuosas, Radares PT/ES, Heading-Up, Telemetria GPX e Copiloto IA",
   "start_url": "./",
   "display": "standalone",
   "orientation": "landscape",

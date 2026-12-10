@@ -1,6 +1,6 @@
 import { extrairPontosAmostragem } from './aiRouteService';
 import { calcularDistanciaMetros, detetarPontosNegrosNaRota } from '../data/pontosNegrosPT';
-import { detetarRadaresNaRota } from '../data/radaresPT';
+import { detetarRadaresNaRota, RadarSINCRO, RADARES_SINCRO_PT } from '../data/radaresPT';
 import { RotaCompleta } from './routingService';
 
 export interface RotaGPXSalva {
@@ -62,10 +62,13 @@ export function parseGPXParaRota(xmlText: string, fileName: string): RotaGPXSalv
   }
 }
 
-export function converterGPXParaRotaCompleta(gpx: RotaGPXSalva): RotaCompleta {
+export function converterGPXParaRotaCompleta(
+  gpx: RotaGPXSalva,
+  listaRadares: RadarSINCRO[] = RADARES_SINCRO_PT
+): RotaCompleta {
   const tempoEstimadoMin = Math.max(5, Math.round((gpx.distanciaKm / 65) * 60));
   const pontosNegrosRota = detetarPontosNegrosNaRota(gpx.coordenadas);
-  const radaresRota = detetarRadaresNaRota(gpx.coordenadas);
+  const radaresRota = detetarRadaresNaRota(gpx.coordenadas, listaRadares);
   const viasPontosNegros = Array.from(new Set(pontosNegrosRota.map((p) => p.via)));
   const coordsObj = gpx.coordenadas.map(([lat, lng]) => ({ lat, lng }));
 
@@ -102,9 +105,10 @@ export function converterGPXParaRotaCompleta(gpx: RotaGPXSalva): RotaCompleta {
     tempoEstimadoMin,
     atrasoTransitoMin: 0,
     temPortagens: false,
+    indiceSinuosidade: 75,
     incidentes: [],
     coordenadas: gpx.coordenadas,
-    tipoVia: 'nacionais',
+    tipoVia: 'sinuosa',
     passos,
     pontosNegrosRota,
     radaresRota,

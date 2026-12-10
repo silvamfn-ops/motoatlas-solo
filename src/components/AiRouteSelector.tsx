@@ -2,7 +2,7 @@ import React from 'react';
 import { DecisaoRotaIA } from '../services/aiRouteService';
 import { RotaCompleta } from '../services/routingService';
 
-export type ModoNavegacao = 'ia' | 'rapida' | 'sem_portagens' | 'nacionais';
+export type ModoNavegacao = 'ia' | 'rapida' | 'sem_portagens' | 'sinuosa';
 
 interface AiRouteSelectorProps {
   modoAtivo: ModoNavegacao;
@@ -10,6 +10,7 @@ interface AiRouteSelectorProps {
   decisaoIA: DecisaoRotaIA | null;
   carregandoIA: boolean;
   rotaSelecionada?: RotaCompleta;
+  autonomiaRestanteKm: number;
   onIniciarNavegacao: () => void;
   onOuvirResumoIA: () => void;
 }
@@ -20,6 +21,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
   decisaoIA,
   carregandoIA,
   rotaSelecionada,
+  autonomiaRestanteKm,
   onIniciarNavegacao,
   onOuvirResumoIA,
 }) => {
@@ -27,11 +29,13 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
     { id: 'ia', label: 'IA', icon: '✨' },
     { id: 'rapida', label: 'Rápida', icon: '⚡' },
     { id: 'sem_portagens', label: 'S/ Portagens', icon: '💶' },
-    { id: 'nacionais', label: 'Alternativa', icon: '🛣️' },
+    { id: 'sinuosa', label: 'Curvas', icon: '🏍️' },
   ];
 
   const qtdPontosNegros = rotaSelecionada?.pontosNegrosRota?.length || 0;
   const qtdRadares = rotaSelecionada?.radaresRota?.length || 0;
+  const precisaReabastecer =
+    rotaSelecionada && rotaSelecionada.distanciaKm > autonomiaRestanteKm - 30;
 
   return (
     <div className="bg-slate-900/98 backdrop-blur-md text-white p-3 space-y-2.5 h-full flex flex-col justify-between overflow-y-auto">
@@ -60,7 +64,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
           {carregandoIA ? (
             <div className="flex items-center gap-2 text-xs font-bold text-amber-300 animate-pulse py-1">
               <span>✨</span>
-              <span>A analisar trânsito, radares, pontos negros e clima...</span>
+              <span>A analisar curvas, radares PT/ES, pontos negros e clima...</span>
             </div>
           ) : decisaoIA ? (
             <>
@@ -113,6 +117,12 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
 
       {rotaSelecionada && (
         <div className="space-y-2.5 pt-1 border-t border-slate-800">
+          {precisaReabastecer && (
+            <div className="bg-amber-950/90 border border-amber-400 rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold text-amber-200">
+              ⛽ Rota ({rotaSelecionada.distanciaKm} km) próxima da reserva ({autonomiaRestanteKm} km). Usa "Gasolina na Rota" no cockpit.
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-xl font-extrabold text-white flex items-baseline gap-2">
@@ -127,6 +137,11 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
             </div>
 
             <div className="flex flex-col items-end gap-1 shrink-0">
+              {typeof rotaSelecionada.indiceSinuosidade === 'number' && (
+                <span className="bg-sky-500/20 border border-sky-400 text-sky-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg">
+                  🏍️ Curvas {rotaSelecionada.indiceSinuosidade}%
+                </span>
+              )}
               {qtdRadares > 0 && (
                 <span className="bg-amber-500/25 border border-amber-500 text-amber-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg">
                   📷 {qtdRadares} Radar{qtdRadares > 1 ? 'es' : ''}

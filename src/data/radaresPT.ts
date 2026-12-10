@@ -4,7 +4,7 @@ export interface RadarSINCRO {
   id: string;
   via: string;
   local: string;
-  tipo: 'fixo' | 'velocidade_media';
+  tipo: 'fixo' | 'velocidade_media' | 'osm_dinamico' | 'pessoal';
   limiteKmh: number;
   lat: number;
   lng: number;
@@ -224,16 +224,79 @@ export const RADARES_SINCRO_PT: RadarSINCRO[] = [
   },
 ];
 
-export function detetarRadaresNaRota(
+// Pesquisa dinâmica de radares OSM (Portugal, Espanha e Europa) na bounding box da rota
+export async function procurarRadaresOSMNaRota(
   coordenadasRota: Array<[number, number]>
+): Promise<RadarSINCRO[]> {
+  if (!coordenadasRota || coordenadasRota.length < 2) return [];
+
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+
+  for (let i = 0; i < coordenadasRota.length; i += 3) {
+    const [lat, lng] = coordenadasRota[i];
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+  }
+
+  // Margem de ~5 km
+  const pad = 0.045;
+  const bbox = `${(minLat - pad).toFixed(4)},${(minLng - pad).toFixed(4)},${(
+    maxLat + pad
+  ).toFixed(4)},${(maxLng + pad).toFixed(4)}`;
+
+  const query = `[out:json][timeout:8];node["highway"="speed_camera"](${bbox});out body 120;`;
+
+  try {
+    const res = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      body: query,
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const elements = data.elements || [];
+
+    const dynamicRadares: RadarSINCRO[] = [];
+    for (const el of elements) {
+      if (!el.lat || !el.lon) continue;
+      const maxspeedRaw = el.tags?.maxspeed || '';
+      const parsedSpeed = parseInt(String(maxspeedRaw).replace(/\D/g, ''), 10);
+      const limiteKmh = !Number.isNaN(parsedSpeed) && parsedSpeed > 20 ? parsedSpeed : 90;
+      const via = el.tags?.ref || el.tags?.name || 'Radar PT/ES';
+      const local = el.tags?.description || el.tags?.['addr:city'] || 'Radar OSM Verificado';
+
+      dynamicRadares.push({
+        id: `osm-rad-${el.id}`,
+        via,
+        local,
+        tipo: 'osm_dinamico',
+        limiteKmh,
+        lat: el.lat,
+        lng: el.lon,
+        raioAlertaMetros: 550,
+      });
+    }
+    return dynamicRadares;
+  } catch {
+    return [];
+  }
+}
+
+export function detetarRadaresNaRota(
+  coordenadasRota: Array<[number, number]>,
+  listaCompleta: RadarSINCRO[] = RADARES_SINCRO_PT
 ): RadarSINCRO[] {
   if (!coordenadasRota || coordenadasRota.length === 0) return [];
   const encontrados: RadarSINCRO[] = [];
 
-  for (const rad of RADARES_SINCRO_PT) {
+  for (const rad of listaCompleta) {
     for (let i = 0; i < coordenadasRota.length; i += 3) {
       const [lat, lng] = coordenadasRota[i];
-      if (calcularDistanciaMetros(lat, lng, rad.lat, rad.lng) <= 220) {
+      if (calcularDistanciaMetros(lat, lng, rad.lat, rad.lng) <= 230) {
         encontrados.push(rad);
         break;
       }
