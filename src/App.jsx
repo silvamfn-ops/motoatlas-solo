@@ -15,35 +15,34 @@ import {
 } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 import FreeRideModal from './components/FreeRideModal';
-import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
+import SplashScreen from './components/SplashScreen';
+import {
+  getSavedGeminiKey,
+  saveGeminiKey,
+  clearGeminiKey,
+  fetchLocalWeatherTelemetry,
+  fetchRoadSurfaceAndWorks,
+  buildSmartRoadAdvisory,
+} from './utils/aiRoadCopilot';
 import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 function MotoAtlasSoloLogo({ size = 34 }) {
   return (
-    <svg viewBox="0 0 64 64" width={size} height={size} className="block">
-      <defs>
-        <linearGradient id="rBg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#09121d" />
-          <stop offset="100%" stopColor="#173653" />
-        </linearGradient>
-        <linearGradient id="rGold" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#f3dfae" />
-          <stop offset="100%" stopColor="#b8934f" />
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#rBg)" />
-      <path d="M21 50 L28 16 H36 L43 50 Z" fill="#1e293b" stroke="url(#rGold)" strokeWidth="2" />
-      <path d="M32 20 V26 M32 31 V37 M32 42 V47" stroke="#f3dfae" strokeWidth="2.5" strokeLinecap="round" />
-      <path d="M32 9 L39 18 H25 Z" fill="#10b981" />
-    </svg>
+    <img
+      src="./icon-192.png"
+      alt="MotoAtlas Solo"
+      width={size}
+      height={size}
+      style={{ width: size, height: size }}
+      className="block rounded-xl object-cover border border-amber-300/35 shadow-sm select-none"
+    />
   );
 }
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
-
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -67,12 +66,16 @@ export default function App() {
   const [geminiKeyInput, setGeminiKeyInput] = useState(() => getSavedGeminiKey());
   const [isAppClosed, setIsAppClosed] = useState(false);
 
+  const [startupBriefing, setStartupBriefing] = useState(null);
+  const [startupBriefingLoading, setStartupBriefingLoading] = useState(false);
+  const startupScanRanRef = useRef(false);
+
   const fileInputRef = useRef(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setShowSplash(false);
-    }, 1800);
+    }, 1500);
     return () => clearTimeout(timer);
   }, []);
 
@@ -90,6 +93,54 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  async function runStartupWeatherAnalysis() {
+    if (!navigator.onLine || !navigator.geolocation || startupBriefingLoading) return;
+    setStartupBriefingLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const [weather, roadInfo] = await Promise.all([
+            fetchLocalWeatherTelemetry(lat, lon),
+            fetchRoadSurfaceAndWorks(lat, lon).catch(() => ({ hasWorks: false, roadWarnings: [] })),
+          ]);
+          const advisory = await buildSmartRoadAdvisory({
+            weather,
+            roadInfo,
+            currentSpeedKmh: 0,
+            apiKey: getSavedGeminiKey(),
+          });
+          setStartupBriefing({ weather, roadInfo, advisory });
+        } catch {
+          // Falha silenciosa se rede móvel estiver instável
+        } finally {
+          setStartupBriefingLoading(false);
+        }
+      },
+      () => {
+        setStartupBriefingLoading(false);
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  }
+
+  useEffect(() => {
+    if (!isOnline || startupScanRanRef.current) return;
+    startupScanRanRef.current = true;
+    runStartupWeatherAnalysis();
+  }, [isOnline]);
+
+  function handleSpeakStartupBriefing() {
+    const text = startupBriefing?.advisory?.summaryText;
+    if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'pt-PT';
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  }
 
   function handleExitApp() {
     if (!confirm('Encerrar o MotoAtlas Solo?')) return;
@@ -255,45 +306,14 @@ export default function App() {
     }
   }
 
-  // Splash Screen de Arranque (tocar em qualquer lado para avançar logo)
   if (showSplash) {
-    return (
-      <div
-        onClick={() => setShowSplash(false)}
-        className="app-dvh-screen flex flex-col items-center justify-center p-6 text-center select-none cursor-pointer"
-        style={{
-          background: 'radial-gradient(circle at center, #15314d 0%, #09121d 75%)',
-        }}
-      >
-        <div className="flex flex-col items-center gap-4 animate-pulse">
-          <div
-            className="p-3 rounded-3xl shadow-2xl"
-            style={{
-              background: 'rgba(9, 18, 29, 0.7)',
-              border: '2px solid rgba(214, 186, 130, 0.55)',
-            }}
-          >
-            <MotoAtlasSoloLogo size={72} />
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-2xl font-black tracking-tight text-white m-0">
-              MotoAtlas <span style={{ color: '#f3dfae' }}>Solo</span>
-            </h1>
-            <p className="text-xs font-semibold tracking-wider uppercase text-sky-300 m-0">
-              GPS Individual · GPX · Radares & Copiloto IA
-            </p>
-          </div>
-          <span className="df2-version-badge mt-2">v{APP_VERSION}</span>
-        </div>
-      </div>
-    );
+    return <SplashScreen onDismiss={() => setShowSplash(false)} />;
   }
 
-  // Ecrã de suspensão / aplicação encerrada (poupando ecrã OLED no suporte da mota)
   if (isAppClosed) {
     return (
       <div className="app-dvh-screen flex flex-col items-center justify-center p-6 text-center bg-black text-slate-300 space-y-5">
-        <MotoAtlasSoloLogo size={48} />
+        <MotoAtlasSoloLogo size={72} />
         <div className="space-y-1">
           <h1 className="text-lg font-extrabold text-white m-0">MotoAtlas Solo Encerrado</h1>
           <p className="text-xs text-slate-400 max-w-sm m-0">
@@ -305,9 +325,9 @@ export default function App() {
           onClick={() => {
             setIsAppClosed(false);
             setShowSplash(true);
-            setTimeout(() => setShowSplash(false), 1200);
+            setTimeout(() => setShowSplash(false), 1400);
           }}
-          className="px-6 py-3.5 rounded-2xl text-sm font-black bg-emerald-500 text-slate-950 shadow-lg active:scale-95 transition"
+          className="px-6 py-3.5 rounded-2xl text-sm font-black bg-emerald-400 text-slate-950 shadow-lg active:scale-95 transition"
         >
           Reabrir MotoAtlas Solo
         </button>
@@ -342,7 +362,7 @@ export default function App() {
         <div className="max-w-lg sm:max-w-xl landscape:max-w-none mx-auto flex items-center justify-between gap-2 safe-x">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="df2-brandmark shrink-0">
-              <MotoAtlasSoloLogo size={30} />
+              <MotoAtlasSoloLogo size={32} />
             </div>
             <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
               <span className="font-extrabold text-sm text-white">MotoAtlas Solo</span>
@@ -357,7 +377,7 @@ export default function App() {
                 {isOnline ? '● Online' : '● Offline'}
               </span>
               <span className="hidden sm:inline text-[11px] text-slate-300 truncate">
-                GPS Individual · GPX · Radares & Copiloto IA
+                GPS Individual · GPX · Radares &amp; Copiloto IA
               </span>
             </div>
           </div>
@@ -377,14 +397,87 @@ export default function App() {
       </header>
 
       {/* Conteúdo Principal: 1 coluna em vertical, 2 colunas assimétricas em horizontal */}
-      <main className="flex-1 min-h-0 px-4 pt-3 landscape:pt-2.5 max-w-lg sm:max-w-xl landscape:max-w-none mx-auto w-full safe-x grid grid-cols-1 landscape:grid-cols-12 gap-3.5 landscape:gap-3">
+      <main className="flex-1 min-h-0 px-4 pt-3 landscape:pt-2.5 max-w-lg sm:max-w-xl landscape:max-w-none mx-auto w-full safe-x grid grid-cols-1 landscape:grid-cols-12 gap-3.5 landscape:gap-2.5">
         
-        {/* COLUNA ESQUERDA (7/12): Navegação Ponto A->B + Locais Predefinidos */}
-        <div className="landscape:col-span-7 flex flex-col gap-3 min-h-0">
+        {/* COLUNA ESQUERDA (7/12): Briefing IA + Navegação Ponto A->B + Locais Predefinidos */}
+        <div className="landscape:col-span-7 flex flex-col gap-2.5 min-h-0">
+          {isOnline && (startupBriefingLoading || startupBriefing) && (
+            <section
+              className="p-3 landscape:px-3 landscape:py-2 rounded-2xl space-y-1.5 landscape:space-y-1 transition shrink-0"
+              style={{
+                background:
+                  startupBriefing?.advisory?.riskLevel === 'danger'
+                    ? 'linear-gradient(135deg, rgba(127, 29, 29, 0.55), rgba(30, 27, 46, 0.9))'
+                    : startupBriefing?.advisory?.riskLevel === 'caution'
+                    ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.45), rgba(24, 39, 60, 0.92))'
+                    : 'linear-gradient(135deg, rgba(17, 37, 60, 0.92), rgba(24, 48, 76, 0.92))',
+                border:
+                  startupBriefing?.advisory?.riskLevel === 'danger'
+                    ? '1px solid #ef4444'
+                    : startupBriefing?.advisory?.riskLevel === 'caution'
+                    ? '1px solid #f59e0b'
+                    : '1px solid rgba(125, 211, 252, 0.3)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-base shrink-0">
+                    {startupBriefing?.weather?.weatherIcon || '🤖'}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300 truncate">
+                      🤖 Briefing Climático IA
+                    </div>
+                    {startupBriefing?.weather && (
+                      <div className="text-xs font-black text-white truncate">
+                        {startupBriefing.weather.tempC != null
+                          ? `${startupBriefing.weather.tempC}°C`
+                          : '--'}{' '}
+                        · {startupBriefing.weather.weatherLabel} · 💨{' '}
+                        {startupBriefing.weather.windKmh} km/h
+                        {startupBriefing.weather.precipProbNext != null
+                          ? ` · 🌧️ ${startupBriefing.weather.precipProbNext}%`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {startupBriefing?.advisory?.summaryText && (
+                    <button
+                      type="button"
+                      onClick={handleSpeakStartupBriefing}
+                      className="px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-indigo-600 text-white"
+                      title="Ouvir no intercomunicador"
+                    >
+                      🔊 Ouvir
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={startupBriefingLoading}
+                    onClick={runStartupWeatherAnalysis}
+                    className="px-2 py-1 rounded-xl text-[11px] font-bold bg-white/10 text-slate-200 disabled:opacity-50"
+                    title="Atualizar meteorologia"
+                  >
+                    {startupBriefingLoading ? '⏳' : '🔄'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-[11px] leading-snug text-slate-200 line-clamp-2">
+                {startupBriefingLoading && !startupBriefing
+                  ? 'A consultar meteorologia e estado das vias na tua localização...'
+                  : startupBriefing?.advisory?.summaryText}
+              </div>
+            </section>
+          )}
+
           <button
             type="button"
             onClick={() => setFreeRideModalMode('navigate')}
-            className="w-full p-3.5 landscape:p-3 rounded-2xl text-left flex items-center justify-between gap-3 shadow-md transition active:scale-[0.99] shrink-0"
+            className="w-full p-3.5 landscape:p-2.5 rounded-2xl text-left flex items-center justify-between gap-3 shadow-md transition active:scale-[0.99] shrink-0"
             style={{
               background: 'linear-gradient(135deg, #11253c, #1e466e)',
               border: '1.5px solid rgba(214,186,130,0.45)',
@@ -398,12 +491,12 @@ export default function App() {
                 Autoestrada, Sem Portagens ou Estradas Nacionais
               </div>
             </div>
-            <span className="px-4 py-2.5 rounded-xl text-xs font-black bg-emerald-400 text-slate-950 shadow shrink-0">
+            <span className="px-4 py-2 rounded-xl text-xs font-black bg-emerald-400 text-slate-950 shadow shrink-0">
               Traçar Rota
             </span>
           </button>
 
-          <section className="df-card p-3 flex flex-col flex-1 min-h-0 space-y-2.5">
+          <section className="df-card p-3 flex flex-col flex-1 min-h-0 space-y-2">
             <div className="flex items-center justify-between gap-2 shrink-0">
               <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--gold)' }}>
                 ⭐ Locais Predefinidos
@@ -412,7 +505,7 @@ export default function App() {
                 <select
                   value={quickProfile}
                   onChange={(e) => setQuickProfile(e.target.value)}
-                  className="df-input px-2.5 py-1.5 text-xs font-bold"
+                  className="df-input px-2.5 py-1 text-xs font-bold"
                   title="Tipo de percurso para os atalhos"
                 >
                   <option value="fastest">🛣️ Autoestrada</option>
@@ -422,7 +515,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setFreeRideModalMode('add_place')}
-                  className="px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-400 text-slate-950 shadow-sm"
+                  className="px-3 py-1 rounded-xl text-xs font-black bg-emerald-400 text-slate-950 shadow-sm"
                 >
                   + Adicionar
                 </button>
@@ -430,7 +523,7 @@ export default function App() {
             </div>
 
             {savedPlaces.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs py-4 text-center" style={{ color: 'var(--muted)' }}>
+              <div className="flex-1 flex items-center justify-center text-xs py-3 text-center" style={{ color: 'var(--muted)' }}>
                 <span>
                   Sem locais guardados. Toca em <b>+ Adicionar</b> para guardar <b>Casa</b>, <b>Trabalho</b> ou outros destinos frequentes.
                 </span>
@@ -475,7 +568,7 @@ export default function App() {
         </div>
 
         {/* COLUNA DIREITA (5/12): Controlos Rápidos + Rotas GPX Arquivadas */}
-        <div className="landscape:col-span-5 flex flex-col gap-3 min-h-0">
+        <div className="landscape:col-span-5 flex flex-col gap-2.5 min-h-0">
           <div className="df-card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <div className="flex items-center gap-1.5">
               <span className="font-bold" style={{ color: 'var(--muted)' }}>
@@ -484,7 +577,7 @@ export default function App() {
               <select
                 value={speedMarginKmh}
                 onChange={(e) => setSpeedMarginKmh(Number(e.target.value))}
-                className="df-input px-2 py-1.5 font-bold"
+                className="df-input px-2 py-1 font-bold"
               >
                 <option value={0}>+0 km/h</option>
                 <option value={3}>+3 km/h</option>
@@ -496,14 +589,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowAiConfig((v) => !v)}
-                className="df-input px-2.5 py-1.5 font-bold"
+                className="df-input px-2.5 py-1 font-bold"
               >
                 🤖 {getSavedGeminiKey() ? 'IA ✓' : 'IA'}
               </button>
               <button
                 type="button"
                 onClick={() => setVoiceEnabled((v) => !v)}
-                className="df-input px-2.5 py-1.5 font-bold"
+                className="df-input px-2.5 py-1 font-bold"
               >
                 {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
               </button>
@@ -547,7 +640,7 @@ export default function App() {
             </div>
           )}
 
-          <section className="df-card p-3 flex flex-col flex-1 min-h-0 space-y-2.5">
+          <section className="df-card p-3 flex flex-col flex-1 min-h-0 space-y-2">
             <div className="flex items-center justify-between gap-2 shrink-0">
               <div className="text-xs font-extrabold uppercase tracking-wider truncate" style={{ color: 'var(--gold)' }}>
                 📂 Rotas GPX ({gpxArchive.length})
@@ -563,7 +656,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-white shadow"
+                  className="px-2.5 py-1 rounded-xl text-xs font-extrabold text-white shadow"
                   style={{ background: '#1E466E', border: '1px solid rgba(125,211,252,0.3)' }}
                 >
                   📥 Carregar .GPX
