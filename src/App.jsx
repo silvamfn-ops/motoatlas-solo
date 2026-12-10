@@ -15,33 +15,33 @@ import {
 } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 import FreeRideModal from './components/FreeRideModal';
-import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
+import SplashScreen from './components/SplashScreen';
+import {
+  getSavedGeminiKey,
+  saveGeminiKey,
+  clearGeminiKey,
+  fetchLocalWeatherTelemetry,
+  fetchRoadSurfaceAndWorks,
+  buildSmartRoadAdvisory,
+} from './utils/aiRoadCopilot';
 import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 function MotoAtlasSoloLogo({ size = 34 }) {
   return (
-    <svg viewBox="0 0 64 64" width={size} height={size} className="block">
-      <defs>
-        <linearGradient id="rBg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#09121d" />
-          <stop offset="100%" stopColor="#173653" />
-        </linearGradient>
-        <linearGradient id="rGold" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#f3dfae" />
-          <stop offset="100%" stopColor="#b8934f" />
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#rBg)" />
-      <path d="M21 50 L28 16 H36 L43 50 Z" fill="#1e293b" stroke="url(#rGold)" strokeWidth="2" />
-      <path d="M32 20 V26 M32 31 V37 M32 42 V47" stroke="#f3dfae" strokeWidth="2.5" strokeLinecap="round" />
-      <path d="M32 9 L39 18 H25 Z" fill="#10b981" />
-    </svg>
+    <img
+      src="./icon-192.png"
+      alt="MotoAtlas Solo"
+      width={size}
+      height={size}
+      className="block rounded-xl object-cover border border-amber-300/35 shadow-sm"
+    />
   );
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -64,7 +64,18 @@ export default function App() {
   const [showAiConfig, setShowAiConfig] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState(() => getSavedGeminiKey());
 
+  const [startupBriefing, setStartupBriefing] = useState(null);
+  const [startupBriefingLoading, setStartupBriefingLoading] = useState(false);
+  const startupScanRanRef = useRef(false);
+
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowSplash(false);
+    }, 1450);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('ma_solo_speed_margin', String(speedMarginKmh));
@@ -80,6 +91,54 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  async function runStartupWeatherAnalysis() {
+    if (!navigator.onLine || !navigator.geolocation || startupBriefingLoading) return;
+    setStartupBriefingLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const [weather, roadInfo] = await Promise.all([
+            fetchLocalWeatherTelemetry(lat, lon),
+            fetchRoadSurfaceAndWorks(lat, lon).catch(() => ({ hasWorks: false, roadWarnings: [] })),
+          ]);
+          const advisory = await buildSmartRoadAdvisory({
+            weather,
+            roadInfo,
+            currentSpeedKmh: 0,
+            apiKey: getSavedGeminiKey(),
+          });
+          setStartupBriefing({ weather, roadInfo, advisory });
+        } catch {
+          // Falha silenciosa se rede móvel estiver instável
+        } finally {
+          setStartupBriefingLoading(false);
+        }
+      },
+      () => {
+        setStartupBriefingLoading(false);
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  }
+
+  useEffect(() => {
+    if (!isOnline || startupScanRanRef.current) return;
+    startupScanRanRef.current = true;
+    runStartupWeatherAnalysis();
+  }, [isOnline]);
+
+  function handleSpeakStartupBriefing() {
+    const text = startupBriefing?.advisory?.summaryText;
+    if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'pt-PT';
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  }
 
   async function handleGpxFileChange(e) {
     const file = e.target.files?.[0];
@@ -235,6 +294,10 @@ export default function App() {
     }
   }
 
+  if (showSplash) {
+    return <SplashScreen onDismiss={() => setShowSplash(false)} />;
+  }
+
   if (activeNavStage && activeNavRoute) {
     return (
       <CockpitNavView
@@ -261,7 +324,7 @@ export default function App() {
         <div className="max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto flex items-center justify-between gap-2 safe-x">
           <div className="flex items-center gap-2.5">
             <div className="df2-brandmark">
-              <MotoAtlasSoloLogo size={32} />
+              <MotoAtlasSoloLogo size={34} />
             </div>
             <div>
               <div className="flex items-center gap-1.5">
@@ -288,6 +351,79 @@ export default function App() {
       </header>
 
       <main className="flex-1 px-4 pt-4 max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto w-full space-y-4 safe-x">
+        {isOnline && (startupBriefingLoading || startupBriefing) && (
+          <section
+            className="p-3.5 rounded-2xl space-y-2 transition"
+            style={{
+              background:
+                startupBriefing?.advisory?.riskLevel === 'danger'
+                  ? 'linear-gradient(135deg, rgba(127, 29, 29, 0.55), rgba(30, 27, 46, 0.9))'
+                  : startupBriefing?.advisory?.riskLevel === 'caution'
+                  ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.45), rgba(24, 39, 60, 0.92))'
+                  : 'linear-gradient(135deg, rgba(17, 37, 60, 0.92), rgba(24, 48, 76, 0.92))',
+              border:
+                startupBriefing?.advisory?.riskLevel === 'danger'
+                  ? '1px solid #ef4444'
+                  : startupBriefing?.advisory?.riskLevel === 'caution'
+                  ? '1px solid #f59e0b'
+                  : '1px solid rgba(125, 211, 252, 0.3)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-lg">
+                  {startupBriefing?.weather?.weatherIcon || '🤖'}
+                </span>
+                <div>
+                  <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-sky-300">
+                    🤖 Briefing Climático IA · Posição Atual
+                  </div>
+                  {startupBriefing?.weather && (
+                    <div className="text-xs font-black text-white">
+                      {startupBriefing.weather.tempC != null
+                        ? `${startupBriefing.weather.tempC}°C`
+                        : '--'}{' '}
+                      · {startupBriefing.weather.weatherLabel} · 💨{' '}
+                      {startupBriefing.weather.windKmh} km/h
+                      {startupBriefing.weather.precipProbNext != null
+                        ? ` · 🌧️ ${startupBriefing.weather.precipProbNext}%`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {startupBriefing?.advisory?.summaryText && (
+                  <button
+                    type="button"
+                    onClick={handleSpeakStartupBriefing}
+                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-indigo-600 text-white"
+                    title="Ouvir no intercomunicador"
+                  >
+                    🔊 Ouvir
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={startupBriefingLoading}
+                  onClick={runStartupWeatherAnalysis}
+                  className="px-2 py-1.5 rounded-xl text-[11px] font-bold bg-white/10 text-slate-200 disabled:opacity-50"
+                  title="Atualizar meteorologia"
+                >
+                  {startupBriefingLoading ? '⏳' : '🔄'}
+                </button>
+              </div>
+            </div>
+
+            <div className="text-xs leading-relaxed text-slate-200">
+              {startupBriefingLoading && !startupBriefing
+                ? 'A consultar meteorologia e estado das vias na tua localização...'
+                : startupBriefing?.advisory?.summaryText}
+            </div>
+          </section>
+        )}
+
         <button
           type="button"
           onClick={() => setFreeRideModalMode('navigate')}

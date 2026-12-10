@@ -169,9 +169,9 @@ export async function buildSmartRoadAdvisory({
         'És um copiloto de segurança para motociclistas em Português de Portugal.',
         'Responde em no máximo 2 frases muito curtas, diretas e claras para serem ouvidas num intercomunicador de capacete durante a condução (sem listas, sem markdown, sem asteriscos).',
         `Dados atuais da zona GPS: ${facts.join(' | ')}.`,
-        `Velocidade atual da mota: ${currentSpeedKmh} km/h.`,
+        currentSpeedKmh > 0 ? `Velocidade atual da mota: ${currentSpeedKmh} km/h.` : 'Mota parada antes da partida.',
         nextManeuverText ? `Próxima manobra: ${nextManeuverText}.` : '',
-        customUserQuestion ? `Pergunta específica do piloto: "${customUserQuestion}"` : 'Resume apenas os alertas importantes de clima, vento ou piso.',
+        customUserQuestion ? `Pergunta específica do piloto: "${customUserQuestion}"` : 'Resume apenas os alertas importantes de clima, vento ou piso para sair de mota.',
       ]
         .filter(Boolean)
         .join(' ');

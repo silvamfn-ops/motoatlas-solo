@@ -1,10 +1,12 @@
-const CACHE_NAME = 'motoatlas-solo-shell-v1';
+const CACHE_NAME = 'motoatlas-solo-shell-v1.1';
 const TILE_CACHE_NAME = 'motoatlas-solo-tiles-v1';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['./', './index.html', './manifest.json']).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png']).catch(() => {})
+    )
   );
 });
 

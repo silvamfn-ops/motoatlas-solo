@@ -130,6 +130,34 @@ body,
   }
 }
 
+@keyframes splashPulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 22px rgba(16, 185, 129, 0.32));
+  }
+  50% {
+    transform: scale(1.03);
+    filter: drop-shadow(0 0 34px rgba(56, 189, 248, 0.5));
+  }
+}
+
+.splash-emblem-anim {
+  animation: splashPulse 2s ease-in-out infinite;
+}
+
+@keyframes splashBarFill {
+  0% {
+    width: 10%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+.splash-progress-fill {
+  animation: splashBarFill 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .waze-map-viewport {
   perspective: 900px;
 }
