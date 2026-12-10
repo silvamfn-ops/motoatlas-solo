@@ -970,6 +970,30 @@ export default function App() {
     }
   };
 
+  // Radar e Ponto Negro mais próximos na área (mesmo antes de entrar no raio crítico de 600m)
+  const alertaAreaMaisProximo = useMemo(() => {
+    if (!posicaoGpsAtual) return null;
+    let melhor: { tipo: 'radar' | 'ansr'; titulo: string; sub: string; distM: number; limite?: number } | null = null;
+
+    if (alertasRadaresAtivos) {
+      for (const r of todosRadaresAtivos) {
+        const d = calcularDistanciaMetros(posicaoGpsAtual.lat, posicaoGpsAtual.lng, r.lat, r.lng);
+        if (d <= 5000 && (!melhor || d < melhor.distM)) {
+          melhor = { tipo: 'radar', titulo: `Radar ${r.via}`, sub: r.local, distM: d, limite: r.limiteKmh };
+        }
+      }
+    }
+    if (alertasPontosNegrosAtivos) {
+      for (const pn of PONTOS_NEGROS_ANSR) {
+        const d = calcularDistanciaMetros(posicaoGpsAtual.lat, posicaoGpsAtual.lng, pn.lat, pn.lng);
+        if (d <= 5000 && (!melhor || d < melhor.distM)) {
+          melhor = { tipo: 'ansr', titulo: `Ponto Negro ${pn.via}`, sub: pn.zona, distM: d };
+        }
+      }
+    }
+    return melhor;
+  }, [posicaoGpsAtual, alertasRadaresAtivos, alertasPontosNegrosAtivos, todosRadaresAtivos]);
+
   // ============================================================================
   // SPLASH SCREEN PERSONALIZÁVEL POR MARCA DE MOTA
   // ============================================================================
@@ -1687,29 +1711,6 @@ export default function App() {
     ? infoViaLivre?.limiteKmh ?? 50
     : passoAtual?.limiteViaKmh ?? 50;
 
-  // Radar e Ponto Negro mais próximos na área (mesmo antes de entrar no raio crítico de 600m)
-  const alertaAreaMaisProximo = useMemo(() => {
-    if (!posicaoGpsAtual) return null;
-    let melhor: { tipo: 'radar' | 'ansr'; titulo: string; sub: string; distM: number; limite?: number } | null = null;
-
-    if (alertasRadaresAtivos) {
-      for (const r of todosRadaresAtivos) {
-        const d = calcularDistanciaMetros(posicaoGpsAtual.lat, posicaoGpsAtual.lng, r.lat, r.lng);
-        if (d <= 5000 && (!melhor || d < melhor.distM)) {
-          melhor = { tipo: 'radar', titulo: `Radar ${r.via}`, sub: r.local, distM: d, limite: r.limiteKmh };
-        }
-      }
-    }
-    if (alertasPontosNegrosAtivos) {
-      for (const pn of PONTOS_NEGROS_ANSR) {
-        const d = calcularDistanciaMetros(posicaoGpsAtual.lat, posicaoGpsAtual.lng, pn.lat, pn.lng);
-        if (d <= 5000 && (!melhor || d < melhor.distM)) {
-          melhor = { tipo: 'ansr', titulo: `Ponto Negro ${pn.via}`, sub: pn.zona, distM: d };
-        }
-      }
-    }
-    return melhor;
-  }, [posicaoGpsAtual, alertasRadaresAtivos, alertasPontosNegrosAtivos, todosRadaresAtivos]);
   const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
   const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
 
