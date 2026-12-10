@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Navigation,
   Settings,
@@ -18,6 +18,11 @@ import {
   CornerUpLeft,
   ArrowUp,
   Flag,
+  Sun,
+  Moon,
+  AlertTriangle,
+  CloudRain,
+  Wind,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -60,6 +65,10 @@ export default function App() {
   const [iaAtiva, setIaAtiva] = useState<boolean>(true);
   const [vozAtiva, setVozAtiva] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
+  const [mapaClaro, setMapaClaro] = useState<boolean>(false);
+
+  // Estado de Encerramento limpo (Stand-by Mota)
+  const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
 
   const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
     try {
@@ -79,6 +88,8 @@ export default function App() {
     lng: -9.3358,
   });
   const [destino, setDestino] = useState<LocalPonto | null>(null);
+  const [velocidadeAtualKmh, setVelocidadeAtualKmh] = useState<number>(0);
+  const watchIdRef = useRef<number | null>(null);
 
   const [queryPesquisa, setQueryPesquisa] = useState('');
   const [sugestoesPesquisa, setSugestoesPesquisa] = useState<LocalPonto[]>([]);
@@ -97,6 +108,69 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('motoatlas_locais_salvos', JSON.stringify(locaisSalvos));
   }, [locaisSalvos]);
+
+  // Monitorização contínua de GPS e Velocidade real (m/s -> km/h)
+  useEffect(() => {
+    if (appEncerrada || !navigator.geolocation) return;
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        setOrigem({
+          nome: 'Posição GPS Atual',
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
+        if (typeof pos.coords.speed === 'number' && pos.coords.speed >= 0) {
+          setVelocidadeAtualKmh(Math.round(pos.coords.speed * 3.6));
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 8000 }
+    );
+
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, [appEncerrada]);
+
+  // Função de síntese de voz (Português de Portugal)
+  const falarTexto = (texto: string) => {
+    if (!vozAtiva || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(texto);
+      utter.lang = 'pt-PT';
+      utter.rate = 1.02;
+      window.speechSynthesis.speak(utter);
+    } catch {}
+  };
+
+  // Botão ENCERRAR funcional: desliga GPS, voz, fullscreen, limpa rota ativa e entra em modo Stand-by
+  const handleEncerrarApp = async () => {
+    try {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
+    } finally {
+      setEcraInteiro(false);
+      setEmNavegacao(false);
+      setDestino(null);
+      setRotas([]);
+      setDecisaoIA(null);
+      setVelocidadeAtualKmh(0);
+      setAppEncerrada(true);
+    }
+  };
 
   const alternarModoMotaLandscape = async () => {
     try {
@@ -134,10 +208,6 @@ export default function App() {
       { enableHighAccuracy: true, timeout: 6000 }
     );
   };
-
-  useEffect(() => {
-    atualizarGPS(true);
-  }, []);
 
   const handleExecutarPesquisa = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -231,6 +301,37 @@ export default function App() {
     window.open(url, '_blank');
   };
 
+  // ============================================================================
+  // ECRÃ DE STAND-BY (QUANDO CLICA EM "ENCERRAR")
+  // ============================================================================
+  if (appEncerrada) {
+    return (
+      <div className="min-h-screen w-screen bg-slate-950 text-white p-6 flex flex-col items-center justify-center text-center gap-5 select-none">
+        <div className="w-16 h-16 rounded-2xl bg-slate-900 border-2 border-slate-700 flex items-center justify-center">
+          <Power className="w-8 h-8 text-rose-500" />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-2xl font-extrabold text-white">MotoAtlas Solo Encerrado</h1>
+          <p className="text-sm text-slate-400">
+            GPS, radares e guia por voz desligados para poupar bateria.
+          </p>
+        </div>
+        <button
+          onClick={() => {
+            setAppEncerrada(false);
+            setEcraAtivo('home');
+          }}
+          className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-base px-8 py-4 rounded-2xl shadow-xl min-h-[56px] active:scale-95 transition-transform"
+        >
+          Ligar MotoAtlas Novamente
+        </button>
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS SOLO
+  // ============================================================================
   if (ecraAtivo === 'home') {
     return (
       <div className="min-h-screen w-screen bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-y-auto">
@@ -249,7 +350,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
-                GPS Individual • GPX • Radares & Copiloto IA
+                GPS Individual • Cockpit • Radares & Copiloto IA
               </p>
             </div>
           </div>
@@ -273,8 +374,8 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => window.location.reload()}
-              className="h-12 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm flex items-center gap-1.5 shadow-lg"
+              onClick={handleEncerrarApp}
+              className="h-12 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-transform"
             >
               <Power className="w-4 h-4" />
               <span>Encerrar</span>
@@ -426,7 +527,7 @@ export default function App() {
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
                 Carrega um ficheiro <strong className="text-slate-200">.gpx</strong> para navegar
-                Turn-by-Turn com aviso de radares e meteorologia.
+                Turn-by-Turn com Cockpit, limite de via e meteorologia.
               </p>
             </div>
           </div>
@@ -435,6 +536,9 @@ export default function App() {
     );
   }
 
+  // ============================================================================
+  // ECRÃ 2: PESQUISAR MORADA / LOCAL
+  // ============================================================================
   if (ecraAtivo === 'pesquisa_ab') {
     return (
       <div className="min-h-screen w-screen bg-slate-950 text-white p-3 sm:p-5 flex flex-col gap-3 overflow-y-auto">
@@ -543,6 +647,9 @@ export default function App() {
     );
   }
 
+  // ============================================================================
+  // ECRÃ 3: DEFINIÇÕES DO COPILOTO IA
+  // ============================================================================
   if (ecraAtivo === 'definicoes') {
     return (
       <div className="min-h-screen w-screen bg-slate-950 text-white p-4 flex items-center justify-center">
@@ -618,8 +725,15 @@ export default function App() {
     );
   }
 
+  // ============================================================================
+  // ECRÃ 4: COCKPIT COMPLETO + MAPA SEMPRE VISÍVEL (SPLIT-SCREEN LANDSCAPE)
+  // ============================================================================
   const passoAtual = rotaSelecionada?.passos?.[0];
   const proximoPasso = rotaSelecionada?.passos?.[1];
+  const limiteVia = passoAtual?.limiteViaKmh ?? 50;
+  const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
+  const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
+
   const horaChegadaPrevista = rotaSelecionada
     ? new Date(Date.now() + rotaSelecionada.tempoEstimadoMin * 60_000).toLocaleTimeString('pt-PT', {
         hour: '2-digit',
@@ -627,14 +741,27 @@ export default function App() {
       })
     : '--:--';
 
+  const lerAlertasVoz = () => {
+    const msgManobra = passoAtual
+      ? `Em ${passoAtual.distanciaMetros} metros, ${passoAtual.instrucao} na ${passoAtual.rua}.`
+      : '';
+    const msgClima = climaAtual
+      ? `Temperatura ${climaAtual.temperaturaC} graus, vento ${climaAtual.ventoKmh} quilómetros por hora.`
+      : '';
+    const msgIA = decisaoIA?.justificacao || '';
+    falarTexto(`${msgManobra} ${msgClima} ${msgIA}`);
+  };
+
   return (
     <div className="fixed inset-0 w-screen h-screen bg-slate-950 flex flex-col sm:flex-row overflow-hidden select-none">
+      {/* COLUNA ESQUERDA: COCKPIT COMPLETO (48% em Landscape, ocultável pelo botão "Só Mapa") */}
       {!soMapaExpandido && (
-        <aside className="w-full sm:w-[44%] md:w-[40%] max-h-[52vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
-          <div className="p-2.5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <aside className="w-full sm:w-[48%] md:w-[46%] max-h-[56vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
+          {/* Barra Superior do Cockpit */}
+          <div className="p-2 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-1.5 shrink-0">
             <button
               onClick={() => setEcraAtivo('home')}
-              className="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs flex items-center gap-1.5"
+              className="h-10 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs flex items-center gap-1"
             >
               <ArrowLeft className="w-4 h-4 text-amber-400" />
               <span>Início</span>
@@ -648,46 +775,132 @@ export default function App() {
 
             <button
               onClick={() => setEcraAtivo('pesquisa_ab')}
-              className="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-600"
+              className="h-10 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-600"
             >
               Alterar
             </button>
+
+            <button
+              onClick={handleEncerrarApp}
+              title="Encerrar App"
+              className="h-10 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs flex items-center gap-1"
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>Sair</span>
+            </button>
           </div>
 
+          {/* Vista de Cockpit Ativo vs Seletor de Rota IA */}
           {emNavegacao && rotaSelecionada ? (
-            <div className="p-3 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
-              <div className="bg-slate-800 border-2 border-emerald-500/60 rounded-2xl p-3 flex items-center gap-3">
-                <div className="w-14 h-14 rounded-xl bg-emerald-500/20 border border-emerald-400 flex items-center justify-center shrink-0">
-                  <CornerUpLeft className="w-8 h-8 text-emerald-300" />
+            <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
+              {/* Bloco 1: Manobra "Agora" + "A Seguir" */}
+              <div className="bg-gradient-to-r from-sky-900/90 to-slate-800 border-2 border-sky-400/50 rounded-2xl p-2.5 space-y-1.5">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-xl bg-sky-500/20 border border-sky-400 flex items-center justify-center shrink-0">
+                    <CornerUpLeft className="w-7 h-7 text-sky-300" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xl font-extrabold text-white leading-none">
+                        {passoAtual ? `${passoAtual.distanciaMetros} m` : 'Agora'}
+                      </span>
+                      <span className="text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/40">
+                        ⚡ {rotaSelecionada.temPortagens ? 'VIA RÁPIDA' : 'SEM PORTAGENS'}
+                      </span>
+                    </div>
+                    <div className="text-sm font-extrabold text-sky-200 truncate mt-0.5">
+                      {passoAtual?.instrucao || 'Seguir o trajeto'}
+                    </div>
+                    <div className="text-[11px] text-slate-300 truncate">
+                      {passoAtual?.rua || rotaSelecionada.resumo}
+                    </div>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-extrabold text-emerald-400 leading-none">
-                    {passoAtual ? `${passoAtual.distanciaMetros} m` : 'Em rota'}
+
+                {proximoPasso && (
+                  <div className="bg-slate-950/70 border border-slate-700/80 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <ArrowUp className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="text-[11px] font-bold text-slate-200 truncate">
+                        A SEGUIR: {proximoPasso.instrucao} ({proximoPasso.rua})
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-extrabold text-amber-400 shrink-0">
+                      +{proximoPasso.distanciaMetros} m
+                    </span>
                   </div>
-                  <div className="text-sm font-extrabold text-white truncate mt-1">
-                    {passoAtual?.instrucao || 'Seguir o trajeto'}
+                )}
+              </div>
+
+              {/* Bloco 2: Velocímetro GPS + Sinal Limite de Via (estilo Cockpit MotoAtlas Road) */}
+              <div className="grid grid-cols-2 gap-2">
+                <div
+                  className={`rounded-2xl p-2.5 border-2 flex flex-col items-center justify-center ${
+                    emExcesso
+                      ? 'bg-rose-950/90 border-rose-500 animate-pulse'
+                      : 'bg-slate-950/90 border-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`w-14 h-14 rounded-full border-4 flex flex-col items-center justify-center ${
+                      emExcesso ? 'border-rose-500 text-rose-300' : 'border-sky-400 text-white'
+                    }`}
+                  >
+                    <span className="text-xl font-extrabold leading-none">
+                      {velocidadeAtualKmh}
+                    </span>
+                    <span className="text-[9px] font-bold text-slate-400">KM/H</span>
                   </div>
-                  <div className="text-xs text-slate-300 truncate">
-                    {passoAtual?.rua || rotaSelecionada.resumo}
+                  <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
+                    Velocidade GPS
+                  </span>
+                </div>
+
+                <div className="bg-slate-950/90 border-2 border-slate-700 rounded-2xl p-2.5 flex flex-col items-center justify-center">
+                  <div className="w-14 h-14 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-md">
+                    <span className="text-xl font-black text-slate-950 leading-none">
+                      {limiteVia}
+                    </span>
                   </div>
+                  <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
+                    Limite Via (+{excessoVelocidade})
+                  </span>
                 </div>
               </div>
 
-              {proximoPasso && (
-                <div className="bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ArrowUp className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span className="text-xs font-bold text-slate-200 truncate">
-                      A seguir: {proximoPasso.instrucao} ({proximoPasso.rua})
+              {/* Bloco 3: Meteorologia, Alertas de Piso & Botão "Ouvir" */}
+              <div className="bg-slate-800/90 border border-amber-500/50 rounded-2xl p-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-white">
+                    <span className="flex items-center gap-1 text-amber-300">
+                      <CloudRain className="w-3.5 h-3.5" />
+                      {climaAtual ? `${climaAtual.temperaturaC}°C` : '--°C'}
+                    </span>
+                    <span className="flex items-center gap-1 text-sky-300">
+                      <Wind className="w-3.5 h-3.5" />
+                      {climaAtual ? `${climaAtual.ventoKmh} km/h` : '--'}
+                    </span>
+                    <span className="flex items-center gap-1 text-amber-400">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Via
                     </span>
                   </div>
-                  <span className="text-xs font-extrabold text-amber-400 shrink-0">
-                    +{proximoPasso.distanciaMetros} m
-                  </span>
+                  <div className="text-[11px] text-slate-200 truncate">
+                    {decisaoIA?.justificacao || 'Piso regular • Atenção à condução'}
+                  </div>
                 </div>
-              )}
 
-              <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 space-y-2">
+                <button
+                  onClick={lerAlertasVoz}
+                  className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs px-3 py-2.5 rounded-xl flex items-center gap-1.5 shrink-0 min-h-[42px]"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  <span>Ouvir</span>
+                </button>
+              </div>
+
+              {/* Bloco 4: Destino, ETA & Terminar Rota */}
+              <div className="bg-slate-950/95 border border-slate-800 rounded-2xl p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[10px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
@@ -697,25 +910,28 @@ export default function App() {
                     <div className="text-xs font-bold text-white truncate">{destino?.nome}</div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="text-sm font-extrabold text-sky-400">
-                      {rotaSelecionada.distanciaKm} km • {rotaSelecionada.tempoEstimadoMin} min
+                    <div className="text-xs sm:text-sm font-extrabold text-sky-400">
+                      {rotaSelecionada.distanciaKm} km • ETA {horaChegadaPrevista}
                     </div>
-                    <div className="text-[11px] font-semibold text-slate-300">
+                    <div className="text-[10px] font-semibold text-emerald-400">
                       Chegada {horaChegadaPrevista}
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={abrirNoGoogleMaps}
-                    className="bg-emerald-500 text-slate-950 font-extrabold text-xs py-3 rounded-xl min-h-[46px]"
+                    className="bg-emerald-500 text-slate-950 font-extrabold text-xs py-2.5 rounded-xl min-h-[42px]"
                   >
                     Google Maps ↗
                   </button>
                   <button
-                    onClick={() => setEmNavegacao(false)}
-                    className="bg-rose-600/90 text-white font-extrabold text-xs py-3 rounded-xl min-h-[46px]"
+                    onClick={() => {
+                      window.speechSynthesis?.cancel();
+                      setEmNavegacao(false);
+                    }}
+                    className="bg-rose-600/90 text-white font-extrabold text-xs py-2.5 rounded-xl min-h-[42px]"
                   >
                     Terminar Rota
                   </button>
@@ -733,7 +949,10 @@ export default function App() {
                 decisaoIA={decisaoIA}
                 carregandoIA={carregandoIA}
                 rotaSelecionada={rotaSelecionada}
-                onIniciarNavegacao={() => setEmNavegacao(true)}
+                onIniciarNavegacao={() => {
+                  setEmNavegacao(true);
+                  lerAlertasVoz();
+                }}
                 onAbrirGoogleMaps={abrirNoGoogleMaps}
               />
             </div>
@@ -750,6 +969,7 @@ export default function App() {
         </aside>
       )}
 
+      {/* COLUNA DIREITA: MAPA OPENSTREETMAP SEM MARCA D'ÁGUA SEMPRE VISÍVEL */}
       <main className="relative flex-1 h-full w-full z-10">
         <FreeRideView
           origem={origem}
@@ -758,6 +978,7 @@ export default function App() {
           rotaAtivaId={rotaSelecionada?.id}
           onSelectRota={(id) => setRotaManualId(id)}
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
+          modoClaro={mapaClaro}
           onMapClick={(lat, lng) => {
             if (marcarNoMapaAtivo || !destino) {
               iniciarTrajetoParaDestino({
@@ -769,7 +990,16 @@ export default function App() {
           }}
         />
 
+        {/* Botões Flutuantes no Mapa: Tema Dia/Noite, GPS e Só Mapa */}
         <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+          <button
+            onClick={() => setMapaClaro(!mapaClaro)}
+            title="Alternar Mapa Dia / Noite"
+            className="h-12 w-12 rounded-2xl bg-slate-900/95 border-2 border-slate-600 text-amber-300 flex items-center justify-center shadow-xl"
+          >
+            {mapaClaro ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+          </button>
+
           <button
             onClick={() => atualizarGPS(false)}
             title="Centrar no GPS"
@@ -785,7 +1015,7 @@ export default function App() {
             {soMapaExpandido ? (
               <>
                 <Minimize2 className="w-4 h-4 text-amber-400" />
-                <span>Mostrar Painel</span>
+                <span>Cockpit</span>
               </>
             ) : (
               <>

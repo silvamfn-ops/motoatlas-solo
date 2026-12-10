@@ -14,6 +14,7 @@ export interface PassoNavegacao {
   tipoManobra: string;
   modificador?: string;
   coordenada: [number, number];
+  limiteViaKmh: number;
 }
 
 export interface RotaCompleta extends RotaCandidata {
@@ -57,6 +58,14 @@ function traduzirManobraOSRM(type?: string, modifier?: string): string {
   return 'Seguir em frente';
 }
 
+function estimarLimiteViaPortugal(ref?: string, name?: string): number {
+  const texto = `${ref || ''} ${name || ''}`.toUpperCase();
+  if (/A\d+/.test(texto) || texto.includes('AUTOESTRADA')) return 120;
+  if (/IC\d+/.test(texto) || /IP\d+/.test(texto)) return 100;
+  if (/N\d+/.test(texto) || /EN\d+/.test(texto) || /ER\d+/.test(texto)) return 90;
+  return 50;
+}
+
 export async function calcularRotasAlternativas(
   origem: LocalPonto,
   destino: LocalPonto
@@ -94,6 +103,7 @@ export async function calcularRotasAlternativas(
       tipoManobra: s.maneuver?.type || 'straight',
       modificador: s.maneuver?.modifier,
       coordenada: [s.maneuver?.location?.[1] || origem.lat, s.maneuver?.location?.[0] || origem.lng],
+      limiteViaKmh: estimarLimiteViaPortugal(s.ref, s.name),
     }));
 
     const vias = Array.from(

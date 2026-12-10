@@ -10,6 +10,7 @@ interface MapViewProps {
   onSelectRota: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
   layoutTrigger?: any;
+  modoClaro?: boolean;
 }
 
 export const FreeRideView: React.FC<MapViewProps> = ({
@@ -20,9 +21,11 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   onSelectRota,
   onMapClick,
   layoutTrigger,
+  modoClaro = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layersRef = useRef<L.Layer[]>([]);
 
   useEffect(() => {
@@ -30,12 +33,16 @@ export const FreeRideView: React.FC<MapViewProps> = ({
 
     const map = L.map(mapContainerRef.current, {
       zoomControl: false,
-    }).setView([38.75, -9.15], 11);
+    }).setView([38.75, -9.15], 12);
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    // Mosaicos oficiais OpenStreetMap (100% gratuitos, sem API key nem marca d'água!)
+    const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
+      className: modoClaro ? '' : 'osm-dark-tiles',
     }).addTo(map);
+
+    tileLayerRef.current = tileLayer;
 
     if (onMapClick) {
       map.on('click', (e: L.LeafletMouseEvent) => {
@@ -54,6 +61,17 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       observer.disconnect();
     };
   }, [onMapClick]);
+
+  // Atualizar tema claro/escuro do mapa sem recriar instância
+  useEffect(() => {
+    const container = tileLayerRef.current?.getContainer();
+    if (!container) return;
+    if (modoClaro) {
+      container.classList.remove('osm-dark-tiles');
+    } else {
+      container.classList.add('osm-dark-tiles');
+    }
+  }, [modoClaro]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -107,7 +125,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     rotasOrdenadas.forEach((rota) => {
       const isAtiva = rota.id === rotaAtivaId;
       const polyline = L.polyline(rota.coordenadas, {
-        color: isAtiva ? '#f59e0b' : '#64748b',
+        color: isAtiva ? '#38bdf8' : '#64748b',
         weight: isAtiva ? 7 : 5,
         opacity: isAtiva ? 0.95 : 0.45,
       }).addTo(map);

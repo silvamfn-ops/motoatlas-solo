@@ -31,7 +31,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
   ];
 
   return (
-    <div className="bg-slate-900/98 backdrop-blur-md text-white p-3.5 space-y-2.5 h-full flex flex-col justify-between overflow-y-auto">
+    <div className="bg-slate-900/98 backdrop-blur-md text-white p-3 space-y-2.5 h-full flex flex-col justify-between overflow-y-auto">
       <div className="grid grid-cols-2 gap-2">
         {modos.map((m) => {
           const ativo = modoAtivo === m.id;
@@ -129,7 +129,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
               onClick={onIniciarNavegacao}
               className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm sm:text-base px-4 py-3 rounded-xl shadow-lg shadow-emerald-500/25 transition-all active:scale-95 min-h-[50px]"
             >
-              Iniciar Rota
+              Iniciar Cockpit
             </button>
           </div>
         </div>

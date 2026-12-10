@@ -4,7 +4,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Garantir contraste elevado em TODOS os campos de texto e seletores */
+/* Contraste elevado em TODOS os campos de texto e seletores */
 input,
 select,
 textarea {
@@ -50,4 +50,9 @@ select option {
   font-family: inherit;
   width: 100% !important;
   height: 100% !important;
+}
+
+/* Modo Escuro automático para os mosaicos oficiais OpenStreetMap (sem API key!) */
+.osm-dark-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(92%) saturate(85%);
 }
