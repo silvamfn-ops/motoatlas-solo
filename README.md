@@ -1,3 +1,3 @@
-# MotoAtlas Solo • Radares SINCRO, Paragens na Rota & Personalização por Marca (v1.4.0)
+# MotoAtlas Solo • Correção Build TS + Rotundas com Número de Saída (v1.4.1)
 
-Aplicação de navegação GPS individual para motociclistas com base de radares fixos e velocidade média SINCRO, pontos negros ANSR, paragens rápidas na rota (combustível e café), splash screen personalizável por marca de mota (Honda, Yamaha, Suzuki, BMW, Kawasaki, Ducati, KTM, Triumph, Benelli, CFMOTO) e Copiloto IA.
+Aplicação de navegação GPS individual para motociclistas com ícone SVG de rotunda rodoviária e indicação explícita da saída, base de radares fixos e velocidade média SINCRO, pontos negros ANSR, paragens rápidas na rota, splash screen personalizável por marca de mota e Copiloto IA.

@@ -55,10 +55,21 @@ export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
   });
 }
 
+export function isManobraRotunda(type?: string, modifier?: string): boolean {
+  const t = (type || '').toLowerCase();
+  const m = (modifier || '').toLowerCase();
+  return (
+    t.includes('roundabout') ||
+    t.includes('rotary') ||
+    m.includes('roundabout') ||
+    m.includes('rotary')
+  );
+}
+
 function traduzirManobraOSRM(type?: string, modifier?: string, exit?: number): string {
   if (type === 'arrive') return 'Chegada ao destino';
   if (type === 'depart') return 'Iniciar marcha';
-  if (type === 'roundabout' || type === 'rotary' || type === 'exit roundabout') {
+  if (isManobraRotunda(type, modifier)) {
     if (typeof exit === 'number' && exit > 0) {
       return `Na rotunda, sair na ${exit}.ª saída`;
     }
@@ -84,9 +95,9 @@ function traduzirManobraOSRM(type?: string, modifier?: string, exit?: number): s
 
 function estimarLimiteViaPortugal(ref?: string, name?: string): number {
   const texto = `${ref || ''} ${name || ''}`.toUpperCase();
-  if (/A\d+/.test(texto) || texto.includes('AUTOESTRADA')) return 120;
-  if (/IC\d+/.test(texto) || /IP\d+/.test(texto)) return 100;
-  if (/N\d+/.test(texto) || /EN\d+/.test(texto) || /ER\d+/.test(texto)) return 90;
+  if (/\bA\d+\b/.test(texto) || texto.includes('AUTOESTRADA')) return 120;
+  if (/\bIC\d+\b/.test(texto) || /\bIP\d+\b/.test(texto)) return 100;
+  if (/\bN\d+\b/.test(texto) || /\bEN\d+\b/.test(texto) || /\bER\d+\b/.test(texto)) return 90;
   return 50;
 }
 
@@ -116,7 +127,7 @@ function extrairFaixasPasso(step: any): FaixaVia[] {
   const mod = step.maneuver?.modifier || '';
   const textoVia = `${step.ref || ''} ${step.name || ''}`.toUpperCase();
   const isViaMultifaixa =
-    /(A\d+|IC\d+|IP\d+|2\.ª CIRCULAR|CRIL|CREL|VCI)/.test(textoVia) ||
+    /\b(A\d+|IC\d+|IP\d+|2\.ª CIRCULAR|CRIL|CREL|VCI)\b/.test(textoVia) ||
     type === 'off ramp' ||
     type === 'fork';
 
@@ -193,19 +204,46 @@ export async function calcularRotasAlternativas(
     const distanciaKm = Math.max(1, Math.round(route.distance / 1000));
     const tempoEstimadoMin = Math.max(1, Math.round(route.duration / 60));
 
-    // Combinar todos os legs (quando há paragem intermédia existem 2 legs)
     const stepsRaw = (route.legs || []).flatMap((leg: any) => leg.steps || []);
-    const passos: PassoNavegacao[] = stepsRaw.map((s: any) => ({
-      instrucao: traduzirManobraOSRM(s.maneuver?.type, s.maneuver?.modifier, s.maneuver?.exit),
-      rua: s.name || s.ref || 'Via sem nome',
-      distanciaMetros: Math.round(s.distance || 0),
-      tipoManobra: s.maneuver?.type || 'straight',
-      modificador: s.maneuver?.modifier,
-      saidaRotunda: s.maneuver?.exit,
-      coordenada: [s.maneuver?.location?.[1] || origem.lat, s.maneuver?.location?.[0] || origem.lng],
-      limiteViaKmh: estimarLimiteViaPortugal(s.ref, s.name),
-      faixas: extrairFaixasPasso(s),
-    }));
+
+    // Passagem prévia para herdar o número da saída da rotunda quando o OSRM separa 'roundabout' e 'exit roundabout'
+    const passos: PassoNavegacao[] = stepsRaw.map((s: any, idx: number) => {
+      const mType = s.maneuver?.type || 'straight';
+      const mMod = s.maneuver?.modifier;
+      let exitNum: number | undefined =
+        typeof s.maneuver?.exit === 'number' && s.maneuver.exit > 0
+          ? s.maneuver.exit
+          : typeof s.exit === 'number' && s.exit > 0
+          ? s.exit
+          : undefined;
+
+      if (isManobraRotunda(mType, mMod) && !exitNum && stepsRaw[idx + 1]) {
+        const nextStep = stepsRaw[idx + 1];
+        if (isManobraRotunda(nextStep.maneuver?.type, nextStep.maneuver?.modifier)) {
+          const nextExit = nextStep.maneuver?.exit ?? nextStep.exit;
+          if (typeof nextExit === 'number' && nextExit > 0) {
+            exitNum = nextExit;
+          }
+        }
+      }
+
+      const tipoNormalizado = isManobraRotunda(mType, mMod) ? 'roundabout' : mType;
+
+      return {
+        instrucao: traduzirManobraOSRM(tipoNormalizado, mMod, exitNum),
+        rua: s.name || s.ref || 'Via sem nome',
+        distanciaMetros: Math.round(s.distance || 0),
+        tipoManobra: tipoNormalizado,
+        modificador: mMod,
+        saidaRotunda: exitNum,
+        coordenada: [
+          s.maneuver?.location?.[1] || origem.lat,
+          s.maneuver?.location?.[0] || origem.lng,
+        ],
+        limiteViaKmh: estimarLimiteViaPortugal(s.ref, s.name),
+        faixas: extrairFaixasPasso(s),
+      };
+    });
 
     const vias = Array.from(
       new Set(

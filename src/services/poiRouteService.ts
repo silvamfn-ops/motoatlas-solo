@@ -12,7 +12,6 @@ export async function procurarParagensNaRota(
 ): Promise<ParagemRota[]> {
   if (!coordenadasRota || coordenadasRota.length === 0) return [];
 
-  // Selecionar até 4 pontos distribuídos pelo percurso para pesquisar num raio de 1.5 km
   const indices = [
     Math.floor(coordenadasRota.length * 0.2),
     Math.floor(coordenadasRota.length * 0.45),
@@ -31,12 +30,9 @@ export async function procurarParagensNaRota(
 
   const subQueries = pontosUnicos
     .map(([lat, lng]) => `${amenityFilter}(around:1500,${lat.toFixed(4)},${lng.toFixed(4)});`)
-    .join('
-');
+    .join('\n');
 
-  const query = `[out:json][timeout:8];(
-${subQueries}
-);out body 12;`;
+  const query = `[out:json][timeout:8];(\n${subQueries}\n);out body 12;`;
 
   try {
     const res = await fetch('https://overpass-api.de/api/interpreter', {

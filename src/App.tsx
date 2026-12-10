@@ -36,6 +36,7 @@ import { ManeuverArrow, LaneGuidanceBar } from './components/ManeuverArrow';
 import { MotoBrandLogo } from './components/MotoBrandLogo';
 import {
   calcularRotasAlternativas,
+  isManobraRotunda,
   LocalPonto,
   pesquisarLocal,
   RotaCompleta,
@@ -141,7 +142,6 @@ export default function App() {
   const [aRecalcularRota, setARecalcularRota] = useState<boolean>(false);
   const [modoTrilhoGpxAtivo, setModoTrilhoGpxAtivo] = useState<boolean>(false);
 
-  // Paragens rápidas na rota (Combustível / Café)
   const [modalParagensAberto, setModalParagensAberto] = useState<'combustivel' | 'cafe' | null>(null);
   const [paragensEncontradas, setParagensEncontradas] = useState<ParagemRota[]>([]);
   const [aProcurarParagens, setAProcurarParagens] = useState<boolean>(false);
@@ -345,7 +345,6 @@ export default function App() {
     falarTexto,
   ]);
 
-  // Geofencing Radares SINCRO ANSR (cruzado com tolerância Excesso Radar)
   useEffect(() => {
     if (!alertasRadaresAtivos || !posicaoGpsAtual || appEncerrada) {
       setRadarProximo(null);
@@ -387,7 +386,6 @@ export default function App() {
     }
   }, [posicaoGpsAtual, alertasRadaresAtivos, appEncerrada, velocidadeAtualKmh, excessoVelocidade, falarTexto]);
 
-  // Geofencing Pontos Negros ANSR
   useEffect(() => {
     if (!alertasPontosNegrosAtivos || !posicaoGpsAtual || appEncerrada) {
       setPontoNegroProximo(null);
@@ -949,7 +947,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* LEITOR DE ROTAS GPX */}
             <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
@@ -1152,7 +1149,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Seletor de Marca da Mota para o Splash Screen e Cabeçalho */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm font-extrabold text-amber-300">
@@ -1257,6 +1253,14 @@ export default function App() {
   const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
   const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
 
+  const isRotundaAtual = isManobraRotunda(passoAtual?.tipoManobra, passoAtual?.modificador);
+  const etiquetaSaidaRotunda =
+    isRotundaAtual && typeof passoAtual?.saidaRotunda === 'number' && passoAtual.saidaRotunda > 0
+      ? `${passoAtual.saidaRotunda}.ª SAÍDA`
+      : isRotundaAtual
+      ? 'ROTUNDA'
+      : null;
+
   const distanciaExibidaMetros =
     distanciaAteManobraMetros !== null && distanciaAteManobraMetros < 5000
       ? distanciaAteManobraMetros
@@ -1344,7 +1348,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Banner de Radar SINCRO no Ecrã Preto */}
         {radarProximo && (
           <div
             className={`border-2 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 ${
@@ -1367,7 +1370,6 @@ export default function App() {
           </div>
         )}
 
-        {/* Banner de Ponto Negro ANSR no Ecrã Preto */}
         {pontoNegroProximo && (
           <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
             <div className="flex items-center gap-3 min-w-0">
@@ -1385,18 +1387,25 @@ export default function App() {
         )}
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10 my-auto">
-          <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-zinc-950 border-2 border-sky-500/70 flex items-center justify-center shrink-0">
+          <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-zinc-950 border-2 border-sky-500/70 flex items-center justify-center shrink-0 p-3">
             <ManeuverArrow
               tipoManobra={passoAtual?.tipoManobra}
               modificador={passoAtual?.modificador}
               saidaRotunda={passoAtual?.saidaRotunda}
-              className="w-16 h-16 sm:w-20 sm:h-20 text-sky-400"
+              className="w-20 h-20 sm:w-24 sm:h-24 text-sky-400"
             />
           </div>
 
           <div className="text-center sm:text-left space-y-2 max-w-xl">
-            <div className="text-5xl sm:text-7xl font-black tracking-tight text-white leading-none">
-              {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
+              <span className="text-5xl sm:text-7xl font-black tracking-tight text-white leading-none">
+                {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
+              </span>
+              {etiquetaSaidaRotunda && (
+                <span className="bg-amber-500 text-slate-950 text-base sm:text-xl font-black px-3.5 py-1.5 rounded-2xl shadow-lg">
+                  {etiquetaSaidaRotunda}
+                </span>
+              )}
             </div>
             <div className="text-2xl sm:text-3xl font-extrabold text-sky-300 pt-1">
               {passoAtual?.instrucao || 'Seguir o trajeto'}
@@ -1412,12 +1421,14 @@ export default function App() {
 
         <div className="border-t border-zinc-900 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
           <div className="flex items-center gap-2 text-zinc-300 truncate">
-            <ManeuverArrow
-              tipoManobra={proximoPasso?.tipoManobra}
-              modificador={proximoPasso?.modificador}
-              saidaRotunda={proximoPasso?.saidaRotunda}
-              className="w-4 h-4 text-amber-400 shrink-0"
-            />
+            <div className="w-5 h-5 shrink-0">
+              <ManeuverArrow
+                tipoManobra={proximoPasso?.tipoManobra}
+                modificador={proximoPasso?.modificador}
+                saidaRotunda={proximoPasso?.saidaRotunda}
+                className="w-5 h-5 text-amber-400"
+              />
+            </div>
             <span className="font-bold text-amber-400">A SEGUIR:</span>
             <span className="truncate">
               {proximoPasso
@@ -1496,7 +1507,6 @@ export default function App() {
             </div>
           )}
 
-          {/* ALERTA DE RADAR SINCRO EM TEMPO REAL */}
           {radarProximo && (
             <div
               className={`mx-2.5 mt-2 border-2 rounded-2xl p-2 flex items-center gap-2 shrink-0 ${
@@ -1517,7 +1527,6 @@ export default function App() {
             </div>
           )}
 
-          {/* ALERTA DE PONTO NEGRO ANSR EM TEMPO REAL */}
           {pontoNegroProximo && (
             <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2 flex items-center gap-2 animate-pulse shrink-0">
               <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
@@ -1540,20 +1549,27 @@ export default function App() {
                 className="bg-gradient-to-r from-sky-900/90 to-slate-800 hover:from-sky-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-2 cursor-pointer active:scale-[0.99] transition-transform"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-sky-500/20 border border-sky-400 flex items-center justify-center shrink-0">
+                  <div className="w-14 h-14 rounded-xl bg-sky-500/20 border border-sky-400 flex items-center justify-center shrink-0 p-1.5">
                     <ManeuverArrow
                       tipoManobra={passoAtual?.tipoManobra}
                       modificador={passoAtual?.modificador}
                       saidaRotunda={passoAtual?.saidaRotunda}
-                      className="w-7 h-7 text-sky-300"
+                      className="w-10 h-10 text-sky-300"
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xl font-extrabold text-white leading-none">
-                        {passoAtual ? `${distanciaExibidaMetros} m` : 'Agora'}
-                      </span>
-                      <span className="text-[10px] font-extrabold bg-black/70 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/40">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xl font-extrabold text-white leading-none">
+                          {passoAtual ? `${distanciaExibidaMetros} m` : 'Agora'}
+                        </span>
+                        {etiquetaSaidaRotunda && (
+                          <span className="bg-amber-500 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md">
+                            {etiquetaSaidaRotunda}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-extrabold bg-black/70 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/40 shrink-0">
                         ⬛ Ecrã Preto
                       </span>
                     </div>
@@ -1578,12 +1594,14 @@ export default function App() {
                 {proximoPasso && (
                   <div className="bg-slate-950/70 border border-slate-700/80 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <ManeuverArrow
-                        tipoManobra={proximoPasso.tipoManobra}
-                        modificador={proximoPasso.modificador}
-                        saidaRotunda={proximoPasso.saidaRotunda}
-                        className="w-3.5 h-3.5 text-amber-400 shrink-0"
-                      />
+                      <div className="w-4 h-4 shrink-0">
+                        <ManeuverArrow
+                          tipoManobra={proximoPasso.tipoManobra}
+                          modificador={proximoPasso.modificador}
+                          saidaRotunda={proximoPasso.saidaRotunda}
+                          className="w-4 h-4 text-amber-400"
+                        />
+                      </div>
                       <span className="text-[11px] font-bold text-slate-200 truncate">
                         A SEGUIR: {proximoPasso.instrucao} ({proximoPasso.rua})
                       </span>
@@ -1630,7 +1648,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Botões Rápidos de Paragem na Rota (Combustível / Café) */}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => handleAbrirParagensRota('combustivel')}
@@ -1770,7 +1787,6 @@ export default function App() {
         </aside>
       )}
 
-      {/* MODAL DE PARAGENS NA ROTA (COMBUSTÍVEL / CAFÉ) */}
       {modalParagensAberto && (
         <div className="fixed inset-0 z-[4000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 w-full max-w-md space-y-3 shadow-2xl">

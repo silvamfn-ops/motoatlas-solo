@@ -12,7 +12,6 @@ export interface RadarSINCRO {
 }
 
 export const RADARES_SINCRO_PT: RadarSINCRO[] = [
-  // Grande Lisboa, Sintra, Cascais, Margem Sul
   {
     id: 'rad-ic19-cacem',
     via: 'IC19',
@@ -113,8 +112,6 @@ export const RADARES_SINCRO_PT: RadarSINCRO[] = [
     lng: -9.0415,
     raioAlertaMetros: 600,
   },
-
-  // Alentejo & Algarve (IC1, A2, EN125)
   {
     id: 'rad-ic1-alcacer',
     via: 'IC1',
@@ -165,8 +162,6 @@ export const RADARES_SINCRO_PT: RadarSINCRO[] = [
     lng: -8.0412,
     raioAlertaMetros: 650,
   },
-
-  // Oeste, Centro & Norte (A8, IC2, A1, VCI, A28)
   {
     id: 'rad-a8-loures-malveira',
     via: 'A8',

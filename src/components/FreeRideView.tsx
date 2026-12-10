@@ -102,7 +102,6 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     return () => clearTimeout(timer);
   }, [layoutTrigger]);
 
-  // Camada de Pontos Negros ANSR
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
@@ -141,7 +140,6 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
   }, [mostrarPontosNegros]);
 
-  // Camada de Radares SINCRO (âmbar/azul)
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;

@@ -31,7 +31,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
       }`}
       style={{ borderColor: marca.corPrimaria }}
     >
-      {/* BMW Roundel Oficial Estilizado */}
       {marcaId === 'bmw' && (
         <svg viewBox="0 0 120 120" className="w-[82%] h-[82%]">
           <circle cx="60" cy="60" r="56" fill="#0f172a" stroke="#e2e8f0" strokeWidth="4" />
@@ -44,7 +43,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* Honda Wing Badge */}
       {marcaId === 'honda' && (
         <svg viewBox="0 0 120 120" className="w-[85%] h-[85%]">
           <rect x="8" y="18" width="104" height="84" rx="18" fill="#dc2626" />
@@ -58,7 +56,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* Yamaha Tuning Forks */}
       {marcaId === 'yamaha' && (
         <svg viewBox="0 0 120 120" className="w-[85%] h-[85%]">
           <circle cx="60" cy="52" r="34" fill="#1d4ed8" stroke="#93c5fd" strokeWidth="3" />
@@ -71,7 +68,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* Suzuki Stylized S */}
       {marcaId === 'suzuki' && (
         <svg viewBox="0 0 120 120" className="w-[85%] h-[85%]">
           <polygon
@@ -84,7 +80,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* Kawasaki River Mark / K */}
       {marcaId === 'kawasaki' && (
         <svg viewBox="0 0 120 120" className="w-[85%] h-[85%]">
           <rect x="10" y="14" width="100" height="92" rx="16" fill="#052e16" stroke="#22c55e" strokeWidth="3" />
@@ -95,7 +90,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* Ducati Shield */}
       {marcaId === 'ducati' && (
         <svg viewBox="0 0 120 120" className="w-[84%] h-[84%]">
           <path
@@ -111,7 +105,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* KTM Racing Badge */}
       {marcaId === 'ktm' && (
         <svg viewBox="0 0 120 120" className="w-[86%] h-[86%]">
           <rect x="8" y="28" width="104" height="64" rx="14" fill="#f97316" />
@@ -121,7 +114,6 @@ export const MotoBrandLogo: React.FC<MotoBrandLogoProps> = ({ marcaId, size = 'l
         </svg>
       )}
 
-      {/* Triumph / Benelli / CFMOTO Emblem */}
       {['triumph', 'benelli', 'cfmoto'].includes(marcaId) && (
         <svg viewBox="0 0 120 120" className="w-[86%] h-[86%]">
           <rect
