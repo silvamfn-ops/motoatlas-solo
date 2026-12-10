@@ -51,6 +51,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const radaresLayersRef = useRef<L.Layer[]>([]);
   const motoMarkerRef = useRef<L.Marker | null>(null);
   const hasFittedBoundsRef = useRef<string>('');
+  const safeHeading = Number.isFinite(headingGraus) ? headingGraus : 0;
 
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
@@ -185,7 +186,6 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     const map = mapInstanceRef.current;
     if (!map || !posicaoMoto || !Number.isFinite(posicaoMoto.lat) || !Number.isFinite(posicaoMoto.lng)) return;
 
-    const safeHeading = Number.isFinite(headingGraus) ? headingGraus : 0;
     const arrowSvg = `
       <div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;transform:rotate(${safeHeading}deg);transition:transform 0.35s ease;">
         <svg viewBox="0 0 40 40" width="36" height="36">
