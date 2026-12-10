@@ -14,19 +14,30 @@ import { FaixaVia } from '../services/routingService';
 interface ManeuverArrowProps {
   tipoManobra?: string;
   modificador?: string;
+  saidaRotunda?: number;
   className?: string;
 }
 
 export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
   tipoManobra,
   modificador,
+  saidaRotunda,
   className = 'w-7 h-7 text-sky-300',
 }) => {
   if (tipoManobra === 'arrive') {
     return <Flag className={className} />;
   }
-  if (tipoManobra === 'roundabout' || tipoManobra === 'rotary') {
-    return <RefreshCw className={className} />;
+  if (tipoManobra === 'roundabout' || tipoManobra === 'rotary' || tipoManobra === 'exit roundabout') {
+    return (
+      <div className="relative flex items-center justify-center">
+        <RefreshCw className={className} />
+        {typeof saidaRotunda === 'number' && saidaRotunda > 0 && (
+          <span className="absolute text-xs font-black text-white bg-slate-950/80 px-1 rounded">
+            {saidaRotunda}
+          </span>
+        )}
+      </div>
+    );
   }
   if (modificador?.includes('uturn')) {
     return <RotateCcw className={className} />;

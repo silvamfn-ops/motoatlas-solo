@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Navigation,
   Settings,
@@ -22,6 +22,9 @@ import {
   ChevronRight,
   Layers,
   ShieldAlert,
+  RefreshCw,
+  Trash2,
+  Compass,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -35,9 +38,15 @@ import {
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
 import {
   calcularDistanciaMetros,
+  distanciaMinimaARotaMetros,
   PONTOS_NEGROS_ANSR,
   PontoNegroANSR,
 } from './data/pontosNegrosPT';
+import {
+  converterGPXParaRotaCompleta,
+  parseGPXParaRota,
+  RotaGPXSalva,
+} from './services/gpxService';
 
 const LOCAIS_INICIAIS: LocalPonto[] = [
   {
@@ -74,6 +83,7 @@ export default function App() {
   const [alertasPontosNegrosAtivos, setAlertasPontosNegrosAtivos] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
   const [mapaClaro, setMapaClaro] = useState<boolean>(false);
+  const [wakeLockAtivo, setWakeLockAtivo] = useState<boolean>(false);
 
   const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
   const [modoMinimalistaPreto, setModoMinimalistaPreto] = useState<boolean>(false);
@@ -89,6 +99,16 @@ export default function App() {
   const [novoLocalQuery, setNovoLocalQuery] = useState('');
   const [adicionandoLocal, setAdicionandoLocal] = useState(false);
 
+  // Rotas GPX importadas e guardadas no dispositivo
+  const [rotasGpxSalvas, setRotasGpxSalvas] = useState<RotaGPXSalva[]>(() => {
+    try {
+      const saved = localStorage.getItem('motoatlas_rotas_gpx');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [ecraAtivo, setEcraAtivo] = useState<'home' | 'pesquisa_ab' | 'mapa_rota' | 'definicoes'>('home');
 
   const [origemRota, setOrigemRota] = useState<LocalPonto>({
@@ -100,11 +120,19 @@ export default function App() {
     lat: 38.7845,
     lng: -9.3358,
   });
+  const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [velocidadeAtualKmh, setVelocidadeAtualKmh] = useState<number>(0);
   const [indicePassoAtivo, setIndicePassoAtivo] = useState<number>(0);
   const [distanciaAteManobraMetros, setDistanciaAteManobraMetros] = useState<number | null>(null);
+  const [seguirMotoNoMapa, setSeguirMotoNoMapa] = useState<boolean>(true);
+  const [aRecalcularRota, setARecalcularRota] = useState<boolean>(false);
+  const [modoTrilhoGpxAtivo, setModoTrilhoGpxAtivo] = useState<boolean>(false);
+
   const watchIdRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<any>(null);
+  const ultimoRecalculoTsRef = useRef<number>(0);
+  const contadorForaRotaRef = useRef<number>(0);
 
   const [pontoNegroProximo, setPontoNegroProximo] = useState<{
     ponto: PontoNegroANSR;
@@ -135,16 +163,58 @@ export default function App() {
     localStorage.setItem('motoatlas_locais_salvos', JSON.stringify(locaisSalvos));
   }, [locaisSalvos]);
 
-  const falarTexto = (texto: string) => {
-    if (!vozAtiva || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(texto);
-      utter.lang = 'pt-PT';
-      utter.rate = 1.02;
-      window.speechSynthesis.speak(utter);
-    } catch {}
-  };
+  useEffect(() => {
+    localStorage.setItem('motoatlas_rotas_gpx', JSON.stringify(rotasGpxSalvas));
+  }, [rotasGpxSalvas]);
+
+  const falarTexto = useCallback(
+    (texto: string) => {
+      if (!vozAtiva || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(texto);
+        utter.lang = 'pt-PT';
+        utter.rate = 1.02;
+        window.speechSynthesis.speak(utter);
+      } catch {}
+    },
+    [vozAtiva]
+  );
+
+  // Screen Wake Lock API: mantém o ecrã sempre ligado durante a condução
+  useEffect(() => {
+    const gerirWakeLock = async () => {
+      const nav = navigator as any;
+      if (!nav.wakeLock) return;
+
+      if (emNavegacao && !appEncerrada) {
+        try {
+          wakeLockRef.current = await nav.wakeLock.request('screen');
+          setWakeLockAtivo(true);
+          wakeLockRef.current.addEventListener('release', () => {
+            setWakeLockAtivo(false);
+          });
+        } catch {
+          setWakeLockAtivo(false);
+        }
+      } else if (wakeLockRef.current) {
+        await wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+        setWakeLockAtivo(false);
+      }
+    };
+
+    gerirWakeLock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && emNavegacao) {
+        gerirWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [emNavegacao, appEncerrada]);
 
   const rotaSelecionada = useMemo(() => {
     if (rotas.length === 0) return undefined;
@@ -163,36 +233,90 @@ export default function App() {
     return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
   }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
 
-  // Avanço automático das setas Turn-by-Turn e cálculo de distância real conforme a mota anda no GPS
+  // Motor de Navegação Real: Avanço automático de manobras + Recálculo Off-Route (>75m fora da linha)
   useEffect(() => {
-    if (!emNavegacao || !rotaSelecionada || !posicaoGpsAtual) {
+    if (!emNavegacao || !rotaSelecionada || !posicaoGpsAtual || !destino) {
       setDistanciaAteManobraMetros(null);
       return;
     }
+
     const passos = rotaSelecionada.passos;
-    if (!passos || passos.length === 0) return;
+    if (passos && passos.length > 0) {
+      const passoCorrente = passos[indicePassoAtivo];
+      if (passoCorrente) {
+        const dist = calcularDistanciaMetros(
+          posicaoGpsAtual.lat,
+          posicaoGpsAtual.lng,
+          passoCorrente.coordenada[0],
+          passoCorrente.coordenada[1]
+        );
+        setDistanciaAteManobraMetros(dist);
 
-    const passoCorrente = passos[indicePassoAtivo];
-    if (!passoCorrente) return;
-
-    const dist = calcularDistanciaMetros(
-      posicaoGpsAtual.lat,
-      posicaoGpsAtual.lng,
-      passoCorrente.coordenada[0],
-      passoCorrente.coordenada[1]
-    );
-    setDistanciaAteManobraMetros(dist);
-
-    // Se a mota chegou a menos de 35 metros da manobra atual, avança automaticamente para a próxima seta!
-    if (dist < 35 && indicePassoAtivo < passos.length - 1) {
-      const novoIndice = indicePassoAtivo + 1;
-      setIndicePassoAtivo(novoIndice);
-      const prox = passos[novoIndice];
-      if (prox) {
-        falarTexto(`Em ${prox.distanciaMetros} metros, ${prox.instrucao} na ${prox.rua}.`);
+        if (dist < 35 && indicePassoAtivo < passos.length - 1) {
+          const novoIndice = indicePassoAtivo + 1;
+          setIndicePassoAtivo(novoIndice);
+          const prox = passos[novoIndice];
+          if (prox) {
+            falarTexto(`Em ${prox.distanciaMetros} metros, ${prox.instrucao} na ${prox.rua}.`);
+          }
+        }
       }
     }
-  }, [posicaoGpsAtual, emNavegacao, rotaSelecionada, indicePassoAtivo]);
+
+    // Deteção de saída da rota (Off-Route Rerouting) — apenas em rotas dinâmicas A->B
+    if (!modoTrilhoGpxAtivo && rotaSelecionada.coordenadas.length > 2) {
+      const distLinha = distanciaMinimaARotaMetros(
+        posicaoGpsAtual.lat,
+        posicaoGpsAtual.lng,
+        rotaSelecionada.coordenadas
+      );
+
+      if (distLinha > 75) {
+        contadorForaRotaRef.current += 1;
+        const agora = Date.now();
+        if (
+          contadorForaRotaRef.current >= 2 &&
+          !aRecalcularRota &&
+          agora - ultimoRecalculoTsRef.current > 15000
+        ) {
+          ultimoRecalculoTsRef.current = agora;
+          contadorForaRotaRef.current = 0;
+          setARecalcularRota(true);
+          falarTexto('Fora da rota. A recalcular novo trajeto.');
+
+          calcularRotasAlternativas(
+            {
+              nome: 'Posição GPS Atual',
+              lat: posicaoGpsAtual.lat,
+              lng: posicaoGpsAtual.lng,
+            },
+            destino
+          )
+            .then((novasRotas) => {
+              if (novasRotas.length > 0) {
+                setRotas(novasRotas);
+                setIndicePassoAtivo(0);
+                setRotaManualId(null);
+              }
+            })
+            .finally(() => {
+              setARecalcularRota(false);
+            });
+        }
+      } else {
+        contadorForaRotaRef.current = 0;
+      }
+    }
+  }, [
+    posicaoGpsAtual,
+    emNavegacao,
+    rotaSelecionada,
+    indicePassoAtivo,
+    destino,
+    modoTrilhoGpxAtivo,
+    aRecalcularRota,
+    falarTexto,
+  ]);
 
   // Geofencing em tempo real para Pontos Negros ANSR
   useEffect(() => {
@@ -230,7 +354,7 @@ export default function App() {
         `Atenção! Zona de ponto negro ANSR na ${maisProximo.ponto.via}, ${maisProximo.ponto.zona}. ${maisProximo.ponto.riscoMotociclistas}.`
       );
     }
-  }, [posicaoGpsAtual, alertasPontosNegrosAtivos, appEncerrada, vozAtiva]);
+  }, [posicaoGpsAtual, alertasPontosNegrosAtivos, appEncerrada, falarTexto]);
 
   useEffect(() => {
     if (appEncerrada || !navigator.geolocation) return;
@@ -242,12 +366,15 @@ export default function App() {
           lng: pos.coords.longitude,
         };
         setPosicaoGpsAtual(coords);
+        if (typeof pos.coords.accuracy === 'number') {
+          setPrecisaoGpsMetros(Math.round(pos.coords.accuracy));
+        }
         if (typeof pos.coords.speed === 'number' && pos.coords.speed >= 0) {
           setVelocidadeAtualKmh(Math.round(pos.coords.speed * 3.6));
         }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 2500, timeout: 8000 }
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 8000 }
     );
 
     return () => {
@@ -267,10 +394,15 @@ export default function App() {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
+      if (wakeLockRef.current) {
+        await wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
     } finally {
+      setWakeLockAtivo(false);
       setEcraInteiro(false);
       setEmNavegacao(false);
       setModoMinimalistaPreto(false);
@@ -302,6 +434,7 @@ export default function App() {
   };
 
   const atualizarGPS = (silencioso = false) => {
+    setSeguirMotoNoMapa(true);
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -311,7 +444,10 @@ export default function App() {
           lng: pos.coords.longitude,
         };
         setPosicaoGpsAtual({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setOrigemRota(novoPonto);
+        setPrecisaoGpsMetros(Math.round(pos.coords.accuracy || 0));
+        if (!emNavegacao) {
+          setOrigemRota(novoPonto);
+        }
       },
       () => {
         if (!silencioso) {
@@ -325,6 +461,42 @@ export default function App() {
   useEffect(() => {
     atualizarGPS(true);
   }, []);
+
+  const handleImportarFicheiroGPX = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const parsed = parseGPXParaRota(text, file.name);
+      if (!parsed) {
+        alert('Ficheiro GPX inválido ou sem coordenadas de trilho.');
+        return;
+      }
+      setRotasGpxSalvas((prev) => [parsed, ...prev]);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const abrirRotaGPX = (gpx: RotaGPXSalva) => {
+    const rotaCompleta = converterGPXParaRotaCompleta(gpx);
+    const inicio = gpx.coordenadas[0];
+    const fim = gpx.coordenadas[gpx.coordenadas.length - 1];
+
+    setModoTrilhoGpxAtivo(true);
+    setOrigemRota({ nome: `Início: ${gpx.nome}`, lat: inicio[0], lng: inicio[1] });
+    setDestino({ nome: gpx.nome, lat: fim[0], lng: fim[1] });
+    setRotas([rotaCompleta]);
+    setRotaManualId(rotaCompleta.id);
+    setIndicePassoAtivo(0);
+    setDistanciaAteManobraMetros(null);
+    setSeguirMotoNoMapa(true);
+    setEmNavegacao(true);
+    setSoMapaExpandido(false);
+    setEcraAtivo('mapa_rota');
+    falarTexto(`Trilho GPX ${gpx.nome} carregado, com ${gpx.distanciaKm} quilómetros.`);
+  };
 
   const handleExecutarPesquisa = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -350,6 +522,7 @@ export default function App() {
   };
 
   const iniciarTrajetoParaDestino = (dest: LocalPonto) => {
+    setModoTrilhoGpxAtivo(false);
     if (posicaoGpsAtual) {
       setOrigemRota({
         nome: 'Posição GPS Atual',
@@ -360,6 +533,7 @@ export default function App() {
     setIndicePassoAtivo(0);
     setDistanciaAteManobraMetros(null);
     setModoMinimalistaPreto(false);
+    setSeguirMotoNoMapa(true);
     setDestino(dest);
     setMarcarNoMapaAtivo(false);
     setSoMapaExpandido(false);
@@ -367,7 +541,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!origemRota || !destino) return;
+    if (!origemRota || !destino || modoTrilhoGpxAtivo) return;
 
     let cancelado = false;
     setCarregandoRotas(true);
@@ -402,7 +576,7 @@ export default function App() {
     return () => {
       cancelado = true;
     };
-  }, [origemRota, destino, geminiKey, toleranciaDesvioMin, iaAtiva]);
+  }, [origemRota, destino, geminiKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
 
   // ============================================================================
   // SPLASH SCREEN COM LOGOTIPO OFICIAL MOTOATLAS SOLO
@@ -466,7 +640,7 @@ export default function App() {
   }
 
   // ============================================================================
-  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS SOLO (CORRIGIDO PARA VERTICAL MOBILE)
+  // ECRÃ 1: PAINEL PRINCIPAL MOTOATLAS SOLO
   // ============================================================================
   if (ecraAtivo === 'home') {
     return (
@@ -484,11 +658,11 @@ export default function App() {
                   MotoAtlas <span className="text-amber-400">Solo</span>
                 </h1>
                 <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full shrink-0">
-                  ● Online
+                  ● GPS {precisaoGpsMetros ? `±${precisaoGpsMetros}m` : 'Ativo'}
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
-                GPS Individual • Pontos Negros ANSR ({PONTOS_NEGROS_ANSR.length} zonas) • Copiloto IA
+                Navegação Real • Pontos Negros ANSR ({PONTOS_NEGROS_ANSR.length}) • Trilhos GPX
               </p>
             </div>
           </div>
@@ -530,7 +704,7 @@ export default function App() {
                   <span className="truncate">Ir de Ponto A → B</span>
                 </div>
                 <div className="text-xs sm:text-sm text-sky-100 font-medium mt-0.5 truncate">
-                  IA Inteligente, Autoestrada, S/ Portagens ou Nacionais
+                  IA Inteligente, Recálculo Automático, S/ Portagens ou Nacionais
                 </div>
               </div>
 
@@ -546,7 +720,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* FORMULÁRIO DE LOCAIS OTIMIZADO PARA TELEMÓVEL NA VERTICAL (BOTÃO "+" COMPACTO SEMPRE VISÍVEL) */}
             <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
                 ★ Locais Favoritos
@@ -670,21 +843,61 @@ export default function App() {
               </div>
             </div>
 
+            {/* LEITOR COMPLETO DE ROTAS GPX */}
             <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs sm:text-sm font-extrabold uppercase text-slate-200">
-                  Rotas GPX (0)
+                <span className="text-xs sm:text-sm font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
+                  <Compass className="w-4 h-4 text-sky-400" />
+                  <span>Rotas GPX ({rotasGpxSalvas.length})</span>
                 </span>
-                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[46px]">
+                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs sm:text-sm px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[46px] active:scale-95 transition-transform">
                   <Upload className="w-4 h-4" />
                   <span>Carregar .GPX</span>
-                  <input type="file" accept=".gpx" className="hidden" />
+                  <input
+                    type="file"
+                    accept=".gpx,application/gpx+xml"
+                    onChange={handleImportarFicheiroGPX}
+                    className="hidden"
+                  />
                 </label>
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Base ANSR ativa com <strong className="text-rose-300">{PONTOS_NEGROS_ANSR.length} zonas críticas</strong>{' '}
-                em Portugal. Alerta automático por voz e ecrã ao aproximares-te.
-              </p>
+
+              {rotasGpxSalvas.length > 0 ? (
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {rotasGpxSalvas.map((gpx) => (
+                    <div
+                      key={gpx.id}
+                      className="flex items-center justify-between bg-slate-800 border border-slate-700 rounded-xl overflow-hidden"
+                    >
+                      <button
+                        onClick={() => abrirRotaGPX(gpx)}
+                        className="flex-1 text-left px-3 py-2.5 min-w-0"
+                      >
+                        <div className="text-xs sm:text-sm font-extrabold text-sky-300 truncate">
+                          {gpx.nome}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {gpx.distanciaKm} km • Importado a {gpx.dataImportacao}
+                        </div>
+                      </button>
+                      <button
+                        onClick={() =>
+                          setRotasGpxSalvas((prev) => prev.filter((item) => item.id !== gpx.id))
+                        }
+                        title="Eliminar GPX"
+                        className="px-3 py-3 text-slate-400 hover:text-rose-400 border-l border-slate-700"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Importa ficheiros <strong className="text-sky-300">.gpx</strong> para seguir
+                  trilhos personalizados no Cockpit com alertas ANSR ativos.
+                </p>
+              )}
             </div>
           </div>
         </main>
@@ -996,6 +1209,7 @@ export default function App() {
             <ManeuverArrow
               tipoManobra={passoAtual?.tipoManobra}
               modificador={passoAtual?.modificador}
+              saidaRotunda={passoAtual?.saidaRotunda}
               className="w-16 h-16 sm:w-20 sm:h-20 text-sky-400"
             />
           </div>
@@ -1010,7 +1224,6 @@ export default function App() {
             <div className="text-base sm:text-lg font-medium text-zinc-400">
               {passoAtual?.rua || rotaSelecionada.resumo}
             </div>
-            {/* Antevisão de Faixas (Lane Guidance estilo Waze) no Ecrã Preto */}
             <div className="pt-1">
               <LaneGuidanceBar faixas={passoAtual?.faixas} grande />
             </div>
@@ -1022,6 +1235,7 @@ export default function App() {
             <ManeuverArrow
               tipoManobra={proximoPasso?.tipoManobra}
               modificador={proximoPasso?.modificador}
+              saidaRotunda={proximoPasso?.saidaRotunda}
               className="w-4 h-4 text-amber-400 shrink-0"
             />
             <span className="font-bold text-amber-400">A SEGUIR:</span>
@@ -1068,6 +1282,11 @@ export default function App() {
               <div className="text-[11px] font-extrabold uppercase text-amber-400 truncate">
                 {destino?.nome || 'Toca no mapa'}
               </div>
+              {wakeLockAtivo && emNavegacao && (
+                <div className="text-[9px] font-bold text-emerald-400 leading-none">
+                  ● Ecrã Ativo
+                </div>
+              )}
             </div>
 
             <button
@@ -1090,6 +1309,13 @@ export default function App() {
             </button>
           </div>
 
+          {aRecalcularRota && (
+            <div className="mx-2.5 mt-2 bg-amber-500/20 border border-amber-400 rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs font-extrabold text-amber-200 animate-pulse shrink-0">
+              <RefreshCw className="w-4 h-4 animate-spin" />
+              <span>Fora da rota • A recalcular novo trajeto...</span>
+            </div>
+          )}
+
           {pontoNegroProximo && (
             <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2 flex items-center gap-2 animate-pulse shrink-0">
               <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
@@ -1106,7 +1332,6 @@ export default function App() {
 
           {emNavegacao && rotaSelecionada ? (
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
-              {/* Bloco 1: Cartão Turn-by-Turn com Seta Dinâmica + Antevisão de Faixas (Lane Guidance estilo Waze) */}
               <div
                 onClick={() => setModoMinimalistaPreto(true)}
                 title="Toca para abrir o modo minimalista sobre fundo preto"
@@ -1117,6 +1342,7 @@ export default function App() {
                     <ManeuverArrow
                       tipoManobra={passoAtual?.tipoManobra}
                       modificador={passoAtual?.modificador}
+                      saidaRotunda={passoAtual?.saidaRotunda}
                       className="w-7 h-7 text-sky-300"
                     />
                   </div>
@@ -1138,7 +1364,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Antevisão de Faixas (Lane Guidance estilo Waze: setas cinzentas + seta branca salientada) */}
                 {passoAtual?.faixas && passoAtual.faixas.length > 1 && (
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
@@ -1154,6 +1379,7 @@ export default function App() {
                       <ManeuverArrow
                         tipoManobra={proximoPasso.tipoManobra}
                         modificador={proximoPasso.modificador}
+                        saidaRotunda={proximoPasso.saidaRotunda}
                         className="w-3.5 h-3.5 text-amber-400 shrink-0"
                       />
                       <span className="text-[11px] font-bold text-slate-200 truncate">
@@ -1286,6 +1512,7 @@ export default function App() {
                 rotaSelecionada={rotaSelecionada}
                 onIniciarNavegacao={() => {
                   setIndicePassoAtivo(0);
+                  setSeguirMotoNoMapa(true);
                   setEmNavegacao(true);
                   lerAlertasVoz();
                 }}
@@ -1316,6 +1543,8 @@ export default function App() {
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
           modoClaro={mapaClaro}
           mostrarPontosNegros={alertasPontosNegrosAtivos}
+          seguirMoto={emNavegacao && seguirMotoNoMapa}
+          onUserDragMap={() => setSeguirMotoNoMapa(false)}
           onMapClick={(lat, lng) => {
             if (marcarNoMapaAtivo || !destino) {
               iniciarTrajetoParaDestino({
@@ -1350,10 +1579,15 @@ export default function App() {
 
           <button
             onClick={() => atualizarGPS(false)}
-            title="Centrar no GPS"
-            className="h-12 w-12 rounded-2xl bg-slate-900/95 border-2 border-slate-600 text-emerald-400 flex items-center justify-center shadow-xl"
+            title="Recentrar GPS na Mota"
+            className={`h-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center gap-1.5 shadow-xl ${
+              emNavegacao && !seguirMotoNoMapa
+                ? 'px-3.5 border-emerald-400 text-emerald-300 font-extrabold text-xs animate-pulse'
+                : 'w-12 border-slate-600 text-emerald-400'
+            }`}
           >
             <LocateFixed className="w-5 h-5" />
+            {emNavegacao && !seguirMotoNoMapa && <span>Recentrar</span>}
           </button>
 
           <button

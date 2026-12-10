@@ -14,6 +14,8 @@ interface MapViewProps {
   layoutTrigger?: any;
   modoClaro?: boolean;
   mostrarPontosNegros?: boolean;
+  seguirMoto?: boolean;
+  onUserDragMap?: () => void;
 }
 
 export const FreeRideView: React.FC<MapViewProps> = ({
@@ -27,6 +29,8 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   layoutTrigger,
   modoClaro = false,
   mostrarPontosNegros = true,
+  seguirMoto = false,
+  onUserDragMap,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -57,6 +61,12 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       });
     }
 
+    if (onUserDragMap) {
+      map.on('dragstart', () => {
+        onUserDragMap();
+      });
+    }
+
     mapInstanceRef.current = map;
 
     const observer = new ResizeObserver(() => {
@@ -67,7 +77,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [onMapClick]);
+  }, [onMapClick, onUserDragMap]);
 
   useEffect(() => {
     const container = tileLayerRef.current?.getContainer();
@@ -124,6 +134,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
   }, [mostrarPontosNegros]);
 
+  // Atualização contínua da posição da Mota + Auto-Follow durante a condução
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !posicaoMoto) return;
@@ -132,7 +143,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       motoMarkerRef.current.setLatLng([posicaoMoto.lat, posicaoMoto.lng]);
     } else {
       motoMarkerRef.current = L.circleMarker([posicaoMoto.lat, posicaoMoto.lng], {
-        radius: 9,
+        radius: 10,
         fillColor: '#10b981',
         color: '#ffffff',
         weight: 3,
@@ -141,7 +152,12 @@ export const FreeRideView: React.FC<MapViewProps> = ({
         .bindPopup('<b>A tua Mota</b>')
         .addTo(map);
     }
-  }, [posicaoMoto]);
+
+    if (seguirMoto) {
+      const targetZoom = Math.max(map.getZoom(), 16);
+      map.setView([posicaoMoto.lat, posicaoMoto.lng], targetZoom, { animate: true });
+    }
+  }, [posicaoMoto, seguirMoto]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -202,11 +218,11 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
 
     const routeKey = `${destino?.lat}-${destino?.lng}-${rotaAtivaId}-${rotas.length}`;
-    if (bounds.isValid() && hasFittedBoundsRef.current !== routeKey) {
+    if (bounds.isValid() && hasFittedBoundsRef.current !== routeKey && !seguirMoto) {
       hasFittedBoundsRef.current = routeKey;
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
     }
-  }, [origem, destino, rotas, rotaAtivaId, onSelectRota]);
+  }, [origem, destino, rotas, rotaAtivaId, onSelectRota, seguirMoto]);
 
   return <div ref={mapContainerRef} className="w-full h-full min-h-[220px] z-0" />;
 };

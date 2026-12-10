@@ -311,6 +311,22 @@ export function calcularDistanciaMetros(
   return Math.round(R * c);
 }
 
+// Distância mínima de um ponto GPS até uma polilinha (para detetar saída da rota / off-route)
+export function distanciaMinimaARotaMetros(
+  lat: number,
+  lng: number,
+  coordenadasRota: Array<[number, number]>
+): number {
+  if (!coordenadasRota || coordenadasRota.length === 0) return 0;
+  let minDist = Infinity;
+  const step = coordenadasRota.length > 400 ? 2 : 1;
+  for (let i = 0; i < coordenadasRota.length; i += step) {
+    const d = calcularDistanciaMetros(lat, lng, coordenadasRota[i][0], coordenadasRota[i][1]);
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
+
 export function detetarPontosNegrosNaRota(
   coordenadasRota: Array<[number, number]>
 ): PontoNegroANSR[] {

@@ -19,6 +19,7 @@ export interface PassoNavegacao {
   distanciaMetros: number;
   tipoManobra: string;
   modificador?: string;
+  saidaRotunda?: number;
   coordenada: [number, number];
   limiteViaKmh: number;
   faixas: FaixaVia[];
@@ -52,11 +53,16 @@ export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
   });
 }
 
-function traduzirManobraOSRM(type?: string, modifier?: string): string {
+function traduzirManobraOSRM(type?: string, modifier?: string, exit?: number): string {
   if (type === 'arrive') return 'Chegada ao destino';
   if (type === 'depart') return 'Iniciar marcha';
-  if (type === 'roundabout' || type === 'rotary') return 'Entrar na rotunda';
-  if (type === 'off ramp' || type === 'exit roundabout') {
+  if (type === 'roundabout' || type === 'rotary' || type === 'exit roundabout') {
+    if (typeof exit === 'number' && exit > 0) {
+      return `Na rotunda, sair na ${exit}.ª saída`;
+    }
+    return 'Entrar na rotunda';
+  }
+  if (type === 'off ramp') {
     if (modifier?.includes('left')) return 'Sair à esquerda';
     return 'Sair à direita';
   }
@@ -92,7 +98,6 @@ function normalizarDirecaoFaixa(ind?: string): FaixaVia['direcao'] {
   return 'straight';
 }
 
-// Extrai as faixas reais do OpenStreetMap/OSRM ou gera antevisão estilo Waze quando a via tem múltiplas faixas
 function extrairFaixasPasso(step: any): FaixaVia[] {
   const intersections = step.intersections || [];
   for (let i = intersections.length - 1; i >= 0; i--) {
@@ -105,7 +110,6 @@ function extrairFaixasPasso(step: any): FaixaVia[] {
     }
   }
 
-  // Fallback inteligente estilo Waze para saídas, bifurcações e vias rápidas em Portugal
   const type = step.maneuver?.type || '';
   const mod = step.maneuver?.modifier || '';
   const textoVia = `${step.ref || ''} ${step.name || ''}`.toUpperCase();
@@ -184,11 +188,12 @@ export async function calcularRotasAlternativas(
 
     const stepsRaw = route.legs?.[0]?.steps || [];
     const passos: PassoNavegacao[] = stepsRaw.map((s: any) => ({
-      instrucao: traduzirManobraOSRM(s.maneuver?.type, s.maneuver?.modifier),
+      instrucao: traduzirManobraOSRM(s.maneuver?.type, s.maneuver?.modifier, s.maneuver?.exit),
       rua: s.name || s.ref || 'Via sem nome',
       distanciaMetros: Math.round(s.distance || 0),
       tipoManobra: s.maneuver?.type || 'straight',
       modificador: s.maneuver?.modifier,
+      saidaRotunda: s.maneuver?.exit,
       coordenada: [s.maneuver?.location?.[1] || origem.lat, s.maneuver?.location?.[0] || origem.lng],
       limiteViaKmh: estimarLimiteViaPortugal(s.ref, s.name),
       faixas: extrairFaixasPasso(s),
