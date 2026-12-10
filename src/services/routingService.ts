@@ -10,9 +10,10 @@ export interface LocalPonto {
 export interface PassoNavegacao {
   instrucao: string;
   rua: string;
-  distanciaM: number;
-  tipo: string;
+  distanciaMetros: number;
+  tipoManobra: string;
   modificador?: string;
+  coordenada: [number, number];
 }
 
 export interface RotaCompleta extends RotaCandidata {
@@ -42,17 +43,17 @@ export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
   });
 }
 
-function traduzirManobra(type: string, modifier?: string): string {
+function traduzirManobraOSRM(type?: string, modifier?: string): string {
   if (type === 'arrive') return 'Chegada ao destino';
   if (type === 'depart') return 'Iniciar marcha';
   if (type === 'roundabout' || type === 'rotary') return 'Entrar na rotunda';
-  if (modifier === 'left') return 'Virar à esquerda';
-  if (modifier === 'sharp left') return 'Curva fechada à esquerda';
-  if (modifier === 'slight left') return 'Manter à esquerda';
-  if (modifier === 'right') return 'Virar à direita';
-  if (modifier === 'sharp right') return 'Curva fechada à direita';
-  if (modifier === 'slight right') return 'Manter à direita';
-  if (modifier === 'uturn') return 'Inversão de marcha';
+  if (modifier?.includes('sharp left')) return 'Curva fechada à esquerda';
+  if (modifier?.includes('sharp right')) return 'Curva fechada à direita';
+  if (modifier?.includes('slight left')) return 'Manter à esquerda';
+  if (modifier?.includes('slight right')) return 'Manter à direita';
+  if (modifier?.includes('left')) return 'Virar à esquerda';
+  if (modifier?.includes('right')) return 'Virar à direita';
+  if (modifier?.includes('uturn')) return 'Inversão de marcha';
   return 'Seguir em frente';
 }
 
@@ -82,16 +83,17 @@ export async function calcularRotasAlternativas(
       (c: [number, number]) => [c[1], c[0]]
     );
     const coordsObj = coordsLatLng.map(([lat, lng]) => ({ lat, lng }));
-    const distanciaKm = Math.round(route.distance / 1000);
+    const distanciaKm = Math.max(1, Math.round(route.distance / 1000));
     const tempoEstimadoMin = Math.max(1, Math.round(route.duration / 60));
 
     const stepsRaw = route.legs?.[0]?.steps || [];
     const passos: PassoNavegacao[] = stepsRaw.map((s: any) => ({
-      instrucao: traduzirManobra(s.maneuver?.type, s.maneuver?.modifier),
-      rua: s.ref || s.name || 'Estrada sem nome',
-      distanciaM: Math.round(s.distance || 0),
-      tipo: s.maneuver?.type || 'continue',
+      instrucao: traduzirManobraOSRM(s.maneuver?.type, s.maneuver?.modifier),
+      rua: s.name || s.ref || 'Via sem nome',
+      distanciaMetros: Math.round(s.distance || 0),
+      tipoManobra: s.maneuver?.type || 'straight',
       modificador: s.maneuver?.modifier,
+      coordenada: [s.maneuver?.location?.[1] || origem.lat, s.maneuver?.location?.[0] || origem.lng],
     }));
 
     const vias = Array.from(

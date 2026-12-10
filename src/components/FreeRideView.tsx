@@ -30,7 +30,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
 
     const map = L.map(mapContainerRef.current, {
       zoomControl: false,
-    }).setView([38.75, -9.15], 10);
+    }).setView([38.75, -9.15], 11);
 
     L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
       attribution: '&copy; OpenStreetMap &copy; CARTO',
@@ -45,22 +45,20 @@ export const FreeRideView: React.FC<MapViewProps> = ({
 
     mapInstanceRef.current = map;
 
-    // Observa mudanças de tamanho (rotação landscape/portrait ou toggle split-screen)
-    const resizeObserver = new ResizeObserver(() => {
+    const observer = new ResizeObserver(() => {
       map.invalidateSize();
     });
-    resizeObserver.observe(mapContainerRef.current);
+    observer.observe(mapContainerRef.current);
 
     return () => {
-      resizeObserver.disconnect();
+      observer.disconnect();
     };
   }, [onMapClick]);
 
-  // Força recálculo de tamanho do Leaflet sempre que alternar entre Mapa Cheio / Split-Screen
   useEffect(() => {
     const timer = setTimeout(() => {
       mapInstanceRef.current?.invalidateSize();
-    }, 150);
+    }, 120);
     return () => clearTimeout(timer);
   }, [layoutTrigger]);
 
@@ -68,6 +66,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     const map = mapInstanceRef.current;
     if (!map) return;
 
+    map.invalidateSize();
     layersRef.current.forEach((layer) => map.removeLayer(layer));
     layersRef.current = [];
 
@@ -122,8 +121,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
 
     if (bounds.isValid()) {
-      map.invalidateSize();
-      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 14 });
+      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
     }
   }, [origem, destino, rotas, rotaAtivaId, onSelectRota]);
 
