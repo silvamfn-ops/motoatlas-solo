@@ -844,6 +844,7 @@ export default function App() {
     setRotaManualId(rotaCompleta.id);
     setIndicePassoAtivo(0);
     setDistanciaAteManobraMetros(null);
+    setModoMinimalistaPreto(false);
     setSeguirMotoNoMapa(true);
     setEmNavegacao(true);
     setSoMapaExpandido(false);
@@ -958,11 +959,11 @@ export default function App() {
     const diffX = e.changedTouches[0].clientX - touchStartXRef.current;
     touchStartXRef.current = null;
 
-    if (Math.abs(diffX) < 75) return;
-    if (diffX < -75) {
+    if (Math.abs(diffX) < 110) return;
+    if (diffX < -110) {
       // Deslizar para a esquerda -> Modo Minimalista Preto OLED
       setModoMinimalistaPreto(true);
-    } else if (diffX > 75) {
+    } else if (diffX > 110) {
       // Deslizar para a direita -> Volta ao Cockpit + Mapa
       setModoMinimalistaPreto(false);
       setSoMapaExpandido(false);
@@ -1725,10 +1726,14 @@ export default function App() {
       ? 'ROTUNDA'
       : null;
 
-  const distanciaExibidaMetros =
-    distanciaAteManobraMetros !== null && distanciaAteManobraMetros < 5000
-      ? distanciaAteManobraMetros
-      : passoAtual?.distanciaMetros ?? 0;
+  const distanciaExibidaMetros = Math.max(
+    0,
+    Math.round(
+      distanciaAteManobraMetros !== null && Number.isFinite(distanciaAteManobraMetros) && distanciaAteManobraMetros < 5000
+        ? distanciaAteManobraMetros
+        : passoAtual?.distanciaMetros ?? 0
+    )
+  );
 
   const horaChegadaPrevista = rotaSelecionada
     ? new Date(Date.now() + rotaSelecionada.tempoEstimadoMin * 60_000).toLocaleTimeString('pt-PT', {
@@ -2060,18 +2065,23 @@ export default function App() {
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
               {/* Cartão Principal da Estrada Atual + Botão Ecrã Preto */}
               <div
-                onClick={() => setModoMinimalistaPreto(true)}
-                title="Toca ou desliza para abrir o modo minimalista sobre fundo preto"
-                className="bg-gradient-to-r from-amber-950/90 to-slate-800 hover:from-amber-900/90 border-2 border-amber-400/60 rounded-2xl p-2.5 space-y-1.5 cursor-pointer active:scale-[0.99] transition-transform"
+                className="bg-gradient-to-r from-amber-950/90 to-slate-800 border-2 border-amber-400/60 rounded-2xl p-2.5 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1">
                     <Bike className="w-3.5 h-3.5" />
                     <span>Via Atual (Condução Livre)</span>
                   </span>
-                  <span className="text-[10px] font-extrabold bg-black/70 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/40 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModoMinimalistaPreto(true);
+                    }}
+                    className="text-[10px] font-extrabold bg-black/80 hover:bg-black text-amber-300 px-2.5 py-1 rounded-full border border-amber-400/60 shrink-0 active:scale-95"
+                  >
                     ⬛ Ecrã Preto
-                  </span>
+                  </button>
                 </div>
 
                 <div className="text-base sm:text-lg font-black text-white truncate">
@@ -2186,9 +2196,7 @@ export default function App() {
           ) : emNavegacao && rotaSelecionada ? (
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
               <div
-                onClick={() => setModoMinimalistaPreto(true)}
-                title="Toca ou desliza para abrir o modo minimalista sobre fundo preto"
-                className="bg-gradient-to-r from-sky-900/90 to-slate-800 hover:from-sky-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-2 cursor-pointer active:scale-[0.99] transition-transform"
+                className="bg-gradient-to-r from-sky-900/90 to-slate-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-2"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-14 h-14 rounded-xl bg-sky-500/20 border border-sky-400 flex items-center justify-center shrink-0 p-1.5">
@@ -2211,9 +2219,16 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] font-extrabold bg-black/70 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/40 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setModoMinimalistaPreto(true);
+                        }}
+                        className="text-[10px] font-extrabold bg-black/80 hover:bg-black text-amber-300 px-2.5 py-1 rounded-full border border-amber-400/60 shrink-0 active:scale-95"
+                      >
                         ⬛ Ecrã Preto
-                      </span>
+                      </button>
                     </div>
                     <div className="text-sm font-extrabold text-sky-200 truncate mt-0.5">
                       {passoAtual?.instrucao || 'Seguir o trajeto'}
@@ -2421,6 +2436,8 @@ export default function App() {
                   pontosGravacaoRef.current = [];
                   inicioGravacaoTsRef.current = Date.now();
                   setIndicePassoAtivo(0);
+                  setModoMinimalistaPreto(false);
+                  setSoMapaExpandido(false);
                   setSeguirMotoNoMapa(true);
                   setEmNavegacao(true);
                   lerAlertasVoz();

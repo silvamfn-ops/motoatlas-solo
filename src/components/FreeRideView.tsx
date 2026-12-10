@@ -183,10 +183,11 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   // Marcador direcional da mota com bússola / heading
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !posicaoMoto) return;
+    if (!map || !posicaoMoto || !Number.isFinite(posicaoMoto.lat) || !Number.isFinite(posicaoMoto.lng)) return;
 
+    const safeHeading = Number.isFinite(headingGraus) ? headingGraus : 0;
     const arrowSvg = `
-      <div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;transform:rotate(${headingGraus}deg);transition:transform 0.35s ease;">
+      <div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;transform:rotate(${safeHeading}deg);transition:transform 0.35s ease;">
         <svg viewBox="0 0 40 40" width="36" height="36">
           <circle cx="20" cy="20" r="17" fill="#020617" fill-opacity="0.88" stroke="#10b981" stroke-width="2.5"/>
           <polygon points="20,6 30,29 20,23 10,29" fill="#10b981"/>
@@ -209,8 +210,10 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     }
 
     if (seguirMoto) {
-      const targetZoom = Math.max(map.getZoom(), 16);
-      map.setView([posicaoMoto.lat, posicaoMoto.lng], targetZoom, { animate: true });
+      map.invalidateSize();
+      const currentZoom = Number.isFinite(map.getZoom()) ? map.getZoom() : 16;
+      const targetZoom = Math.max(currentZoom, 16);
+      map.setView([posicaoMoto.lat, posicaoMoto.lng], targetZoom, { animate: false });
     }
   }, [posicaoMoto, headingGraus, seguirMoto]);
 
@@ -297,7 +300,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const rotationStyle =
     modoHeadingUp && seguirMoto
       ? {
-          transform: `scale(1.45) rotate(${-headingGraus}deg)`,
+          transform: `scale(1.45) rotate(${-safeHeading}deg)`,
         }
       : {
           transform: 'scale(1) rotate(0deg)',
