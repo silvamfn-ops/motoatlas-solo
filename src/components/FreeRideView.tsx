@@ -4,6 +4,7 @@ import { LocalPonto, RotaCompleta } from '../services/routingService';
 
 interface MapViewProps {
   origem: LocalPonto | null;
+  posicaoMoto?: { lat: number; lng: number } | null;
   destino: LocalPonto | null;
   rotas: RotaCompleta[];
   rotaAtivaId?: string;
@@ -15,6 +16,7 @@ interface MapViewProps {
 
 export const FreeRideView: React.FC<MapViewProps> = ({
   origem,
+  posicaoMoto,
   destino,
   rotas,
   rotaAtivaId,
@@ -27,6 +29,8 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layersRef = useRef<L.Layer[]>([]);
+  const motoMarkerRef = useRef<L.CircleMarker | null>(null);
+  const hasFittedBoundsRef = useRef<string>('');
 
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
@@ -35,7 +39,6 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       zoomControl: false,
     }).setView([38.75, -9.15], 12);
 
-    // Mosaicos oficiais OpenStreetMap (100% gratuitos, sem API key nem marca d'água!)
     const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
@@ -62,7 +65,6 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     };
   }, [onMapClick]);
 
-  // Atualizar tema claro/escuro do mapa sem recriar instância
   useEffect(() => {
     const container = tileLayerRef.current?.getContainer();
     if (!container) return;
@@ -80,6 +82,26 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     return () => clearTimeout(timer);
   }, [layoutTrigger]);
 
+  // Atualizar marcador em tempo real da mota sem reiniciar a rota
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !posicaoMoto) return;
+
+    if (motoMarkerRef.current) {
+      motoMarkerRef.current.setLatLng([posicaoMoto.lat, posicaoMoto.lng]);
+    } else {
+      motoMarkerRef.current = L.circleMarker([posicaoMoto.lat, posicaoMoto.lng], {
+        radius: 9,
+        fillColor: '#10b981',
+        color: '#ffffff',
+        weight: 3,
+        fillOpacity: 1,
+      })
+        .bindPopup('<b>A tua Mota</b>')
+        .addTo(map);
+    }
+  }, [posicaoMoto]);
+
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
@@ -92,11 +114,11 @@ export const FreeRideView: React.FC<MapViewProps> = ({
 
     if (origem) {
       const mOrigem = L.circleMarker([origem.lat, origem.lng], {
-        radius: 9,
+        radius: 8,
         fillColor: '#10b981',
         color: '#ffffff',
-        weight: 2.5,
-        fillOpacity: 1,
+        weight: 2,
+        fillOpacity: 0.9,
       })
         .bindPopup(`<b>Partida:</b> ${origem.nome}`)
         .addTo(map);
@@ -138,7 +160,9 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       }
     });
 
-    if (bounds.isValid()) {
+    const routeKey = `${destino?.lat}-${destino?.lng}-${rotaAtivaId}-${rotas.length}`;
+    if (bounds.isValid() && hasFittedBoundsRef.current !== routeKey) {
+      hasFittedBoundsRef.current = routeKey;
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
     }
   }, [origem, destino, rotas, rotaAtivaId, onSelectRota]);

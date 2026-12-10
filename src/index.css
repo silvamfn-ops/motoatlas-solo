@@ -56,3 +56,11 @@ select option {
 .osm-dark-tiles {
   filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(92%) saturate(85%);
 }
+
+@keyframes pulseSlow {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.03); opacity: 0.92; }
+}
+.animate-logo-pulse {
+  animation: pulseSlow 2.2s ease-in-out infinite;
+}

@@ -11,7 +11,7 @@ interface AiRouteSelectorProps {
   carregandoIA: boolean;
   rotaSelecionada?: RotaCompleta;
   onIniciarNavegacao: () => void;
-  onAbrirGoogleMaps: () => void;
+  onOuvirResumoIA: () => void;
 }
 
 export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
@@ -21,7 +21,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
   carregandoIA,
   rotaSelecionada,
   onIniciarNavegacao,
-  onAbrirGoogleMaps,
+  onOuvirResumoIA,
 }) => {
   const modos: Array<{ id: ModoNavegacao; label: string; icon: string }> = [
     { id: 'ia', label: 'IA', icon: '✨' },
@@ -118,18 +118,18 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-12 gap-2">
             <button
-              onClick={onAbrirGoogleMaps}
-              className="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs sm:text-sm px-3 py-3 rounded-xl border-2 border-slate-600 transition-all min-h-[50px]"
+              onClick={onOuvirResumoIA}
+              className="col-span-4 bg-slate-800 hover:bg-slate-700 text-amber-300 font-extrabold text-xs sm:text-sm px-2 py-3 rounded-xl border-2 border-slate-600 transition-all min-h-[52px]"
             >
-              Google Maps ↗
+              🔊 Ouvir
             </button>
             <button
               onClick={onIniciarNavegacao}
-              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm sm:text-base px-4 py-3 rounded-xl shadow-lg shadow-emerald-500/25 transition-all active:scale-95 min-h-[50px]"
+              className="col-span-8 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm sm:text-base px-4 py-3 rounded-xl shadow-lg shadow-emerald-500/25 transition-all active:scale-95 min-h-[52px]"
             >
-              Iniciar Cockpit
+              Iniciar Cockpit Fixo
             </button>
           </div>
         </div>
