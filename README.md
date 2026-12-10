@@ -1,25 +1,10 @@
-# Navegação Solo & Copiloto IA (A → B)
+# MotoAtlas Solo • Copiloto IA (v1.2.1)
 
-Aplicação web *mobile-first* de navegação ponto-a-ponto (A → B) otimizada para motociclistas, com seleção inteligente de itinerário assistida por Inteligência Artificial e meteorologia dinâmica ao longo do percurso.
+Aplicação de navegação GPS individual para motociclistas, otimizada para utilização em modo paisagem (*landscape*) e manuseamento com luvas.
 
-Funciona **100% no browser (sem necessidade de backend ou Supabase)** e está pronta para publicar diretamente no **GitHub Pages**.
+## Melhorias incluídas nesta versão
 
-## Funcionalidades Incluídas
-
-- **Cálculo de Rotas Alternativas (OSRM):** Calcula automaticamente a rota mais rápida, alternativas e percursos sem portagens/nacionais.
-- **Meteorologia Ponto-a-Ponto (Open-Meteo):** Consulta a previsão horária (temperatura, chuva em mm/h e vento em km/h) para a **hora exata de passagem** na partida, 1/3, 2/3 e chegada.
-- **Copiloto IA (Google Gemini + Fallback Local):** Avalia todas as rotas candidatas, escolhe a mais segura e fluida dentro da tolerância de desvio definida e explica o motivo em Português.
-- **Privacidade da Chave API:** A `GEMINI_API_KEY` pode ser introduzida diretamente no ícone de **Definições (⚙️)** da app, ficando guardada apenas no `localStorage` do dispositivo.
-- **Integração Direta com Google Maps:** Botão rápido para abrir o percurso escolhido na app nativa do Google Maps.
-
-## Como Executar Localmente
-
-```bash
-npm install
-npm run dev
-```
-
-## Como Publicar no GitHub Pages
-
-1. Faz *push* destes ficheiros para o teu repositório GitHub.
-2. Executa o build (`npm run build`) ou configura uma GitHub Action para publicar a pasta `dist/`.
+- **Build 100% compatível com GitHub Actions / GitHub Pages:** Inclui `leaflet` nas dependências e `types: ["vite/client"]` no `tsconfig.json`.
+- **Contraste Total em Campos de Escrita:** Todos os `input` e `select` usam fundo escuro sólido (`#0f172a`) com texto branco de alto contraste (`#f8fafc`), eliminando texto invisível.
+- **Ergonomia "Modo Mota":** Botões e campos com altura mínima de `50px–54px` e fonte ampliada (`16px+`) para toque seguro com luvas.
+- **Copiloto IA na Navegação A → B:** Cruza rotas alternativas (OSRM) com previsão meteorológica horária ponto-a-ponto (Open-Meteo) e decisão assistida por Google Gemini.

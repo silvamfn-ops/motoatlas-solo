@@ -105,7 +105,7 @@ export function extrairPontosAmostragem(
     Math.floor(coordenadas.length * 0.66),
     coordenadas.length - 1,
   ];
-  const nomes = ['Partida', '1/3 Percurso', '2/3 Percurso', 'Chegada'];
+  const nomes = ['Partida', '1/3', '2/3', 'Chegada'];
   const fracoes = [0, 0.33, 0.66, 1];
 
   return indices.map((idx, i) => {
@@ -135,7 +135,6 @@ export async function avaliarRotasComIA(
     (a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin
   )[0];
 
-  // 1. Consultar sempre a meteorologia (gratuita) para poder mostrar mesmo sem API key
   const rotasEnriquecidas = await Promise.all(
     rotasCandidatas.map(async (rota) => {
       const climaPercurso = await Promise.all(
@@ -158,7 +157,6 @@ export async function avaliarRotasComIA(
     rotasEnriquecidas.find((r) => r.id === rotaMaisRapida.id)?.clima_percurso || [];
 
   if (!geminiApiKey) {
-    // Heurística local inteligente caso o utilizador ainda não tenha colocado a chave Gemini
     const melhorLocal =
       [...rotasEnriquecidas].sort((a, b) => {
         const chuvaA = a.clima_percurso.reduce((acc, c) => acc + c.chuvaMm, 0);
@@ -174,12 +172,12 @@ export async function avaliarRotasComIA(
     return {
       rota_escolhida_id: melhorLocal.id,
       etiqueta_curta:
-        chuvaTotal > 0 ? 'Análise Meteorológica Local' : 'Condições Favoráveis • Piso Seco',
+        chuvaTotal > 0 ? 'Análise Meteorológica Ativa' : 'Condições Favoráveis • Piso Seco',
       justificacao: `${melhorLocal.resumo}: ${
         chuvaTotal > 0
           ? 'atenção a precipitação prevista no trajeto.'
           : 'sem chuva prevista ao longo do percurso.'
-      } (Adiciona a chave Gemini nas definições para análise IA avançada).`,
+      }`,
       alertas_ativos:
         chuvaTotal > 0 ? ['Precipitação prevista no percurso'] : [],
       nivel_confianca: 'medio',
@@ -194,11 +192,11 @@ export async function avaliarRotasComIA(
     const veiculo = opcoes?.veiculo ?? 'mota';
     const tolerancia = opcoes?.toleranciaDesvioMinutos ?? 20;
 
-    const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária (foco especial em ${veiculo}).
+    const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária para motociclistas (${veiculo}).
 Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando tempo, trânsito, tipo de estrada e condições meteorológicas previstas para a hora exata de passagem em cada ponto.
 Regras:
 1. Dá prioridade à segurança (evitar chuva intensa >3mm/h, vento forte >40km/h, nevoeiro), desde que o tempo extra esteja dentro da tolerância (${tolerancia} min) face à rota mais rápida.
-2. Responde ESTRITAMENTE em JSON válido, seguindo este esquema:
+2. Responde ESTRITAMENTE em JSON válido:
 {
   "rota_escolhida_id": "string",
   "etiqueta_curta": "string (max 38 caracteres)",
@@ -253,7 +251,7 @@ Regras:
       rota_escolhida_id: rotaMaisRapida.id,
       etiqueta_curta: 'Rota mais rápida',
       justificacao:
-        'Selecionada a rota mais rápida disponível (falha temporária na ligação ao serviço IA).',
+        'Selecionada a rota mais rápida disponível (análise IA indisponível no momento).',
       alertas_ativos: [],
       nivel_confianca: 'fallback',
       clima_rota_escolhida: climaRapida,

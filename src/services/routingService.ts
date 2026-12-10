@@ -2,39 +2,37 @@ import { extrairPontosAmostragem, RotaCandidata } from './aiRouteService';
 
 export interface LocalPonto {
   nome: string;
+  subtitulo?: string;
   lat: number;
   lng: number;
 }
 
 export interface RotaCompleta extends RotaCandidata {
-  coordenadas: Array<[number, number]>; // [lat, lng] para desenhar no Leaflet
+  coordenadas: Array<[number, number]>;
   tipoVia: 'rapida' | 'sem_portagens' | 'nacionais';
 }
 
-/**
- * Pesquisa morada ou localidade (Nominatim OpenStreetMap)
- */
 export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
   if (!query || query.trim().length < 2) return [];
   const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
     query
-  )}&limit=5&addressdetails=1`;
+  )}&limit=6&addressdetails=1`;
   const res = await fetch(url, {
     headers: { 'Accept-Language': 'pt-PT,pt' },
   });
   if (!res.ok) return [];
   const data = await res.json();
-  return data.map((item: any) => ({
-    nome: item.display_name.split(',').slice(0, 3).join(', '),
-    lat: parseFloat(item.lat),
-    lng: parseFloat(item.lon),
-  }));
+  return data.map((item: any) => {
+    const partes = item.display_name.split(',');
+    return {
+      nome: partes[0].trim(),
+      subtitulo: partes.slice(1, 4).join(', ').trim(),
+      lat: parseFloat(item.lat),
+      lng: parseFloat(item.lon),
+    };
+  });
 }
 
-/**
- * Calcula até 3 rotas alternativas (Rápida, Sem Portagens / Alternativa, Nacionais)
- * usando OSRM público e extrai os pontos para análise meteorológica IA.
- */
 export async function calcularRotasAlternativas(
   origem: LocalPonto,
   destino: LocalPonto
@@ -42,10 +40,7 @@ export async function calcularRotasAlternativas(
   const horaPartida = new Date();
   const rotas: RotaCompleta[] = [];
 
-  // 1. Pedido principal com alternativas (inclui autoestradas/portagens)
   const urlPrincipal = `https://router.project-osrm.org/route/v1/driving/${origem.lng},${origem.lat};${destino.lng},${destino.lat}?overview=full&geometries=geojson&alternatives=true&steps=true`;
-
-  // 2. Pedido evitando portagens/autoestradas (ideal para mota / nacionais)
   const urlSemPortagens = `https://router.project-osrm.org/route/v1/driving/${origem.lng},${origem.lat};${destino.lng},${destino.lat}?overview=full&geometries=geojson&exclude=toll&steps=true`;
 
   const [resPrincipal, resSemPortagens] = await Promise.allSettled([
@@ -67,7 +62,6 @@ export async function calcularRotasAlternativas(
     const distanciaKm = Math.round(route.distance / 1000);
     const tempoEstimadoMin = Math.max(1, Math.round(route.duration / 60));
 
-    // Extrair nomes das principais estradas dos passos
     const vias = Array.from(
       new Set(
         (route.legs?.[0]?.steps || [])
@@ -98,20 +92,27 @@ export async function calcularRotasAlternativas(
 
     if (resPrincipal.value.routes.length > 1) {
       const r1 = resPrincipal.value.routes[1];
-      rotas.push(processarRotaOSRM(r1, 'rota_alt_1', 'Alternativa', true, 'nacionais'));
+      rotas.push(processarRotaOSRM(r1, 'rota_alt_1', 'Estradas Nacionais / Alternativa', true, 'nacionais'));
     }
   }
 
   if (resSemPortagens.status === 'fulfilled' && resSemPortagens.value?.routes?.length > 0) {
     const rNoToll = resSemPortagens.value.routes[0];
     const distNoToll = Math.round(rNoToll.distance / 1000);
-    // Só adiciona se for diferente da rota principal
     const jaExiste = rotas.some(
-      (r) => Math.abs(r.distanciaKm - distNoToll) < 2 && r.tempoEstimadoMin === Math.round(rNoToll.duration / 60)
+      (r) =>
+        Math.abs(r.distanciaKm - distNoToll) < 2 &&
+        r.tempoEstimadoMin === Math.round(rNoToll.duration / 60)
     );
     if (!jaExiste) {
       rotas.push(
-        processarRotaOSRM(rNoToll, 'rota_sem_portagens', 'Sem Portagens / Nacionais', false, 'sem_portagens')
+        processarRotaOSRM(
+          rNoToll,
+          'rota_sem_portagens',
+          'Sem Portagens / Nacionais',
+          false,
+          'sem_portagens'
+        )
       );
     }
   }

@@ -1,6 +1,41 @@
+@import 'leaflet/dist/leaflet.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Garantir contraste elevado em TODOS os campos de texto e seletores (nunca letra branca em fundo branco) */
+input,
+select,
+textarea {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  border: 2px solid #475569 !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  min-height: 50px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8 !important;
+  opacity: 1 !important;
+  font-weight: 500 !important;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25) !important;
+  outline: none !important;
+}
+
+select option {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  font-size: 16px !important;
+}
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
@@ -10,7 +45,6 @@
   scrollbar-width: none;
 }
 
-/* Dark theme tiles adjustment */
 .leaflet-container {
   background: #0f172a !important;
   font-family: inherit;
