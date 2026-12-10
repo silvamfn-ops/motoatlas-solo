@@ -1,9 +1,25 @@
-# MotoAtlas Solo (v1.1.0)
+# Navegação Solo & Copiloto IA (A → B)
 
-Aplicação PWA standalone de navegação individual para motociclismo, derivada do **MotoAtlas Road**, 100% independente de servidor ou conta na cloud.
+Aplicação web *mobile-first* de navegação ponto-a-ponto (A → B) otimizada para motociclistas, com seleção inteligente de itinerário assistida por Inteligência Artificial e meteorologia dinâmica ao longo do percurso.
 
-## Novidades v1.1.0
-- **Identidade Visual & Splash Screen**: Novo ícone dedicado com mota Adventure e bússola HUD (`icon-192.png` / `icon-512.png`) e ecrã de arranque animado.
-- **Briefing IA Meteorológico ao Iniciar**: Quando existe ligação de rede, analisa automaticamente a temperatura, vento/rajadas, chuva e estado da via na localização atual logo na abertura da app.
-- **Navegação Ponto A → B e Locais Predefinidos**: Escolha de perfil de estrada (*Autoestrada*, *Sem Portagens*, *Estradas Nacionais*) e atalhos rápidos (*Casa*, *Trabalho*, etc.).
-- **Importação e Arquivo de Rotas GPX Offline**: Carregamento de ficheiros `.gpx`, pré-descarga de mapas + radares fixos para uso offline.
+Funciona **100% no browser (sem necessidade de backend ou Supabase)** e está pronta para publicar diretamente no **GitHub Pages**.
+
+## Funcionalidades Incluídas
+
+- **Cálculo de Rotas Alternativas (OSRM):** Calcula automaticamente a rota mais rápida, alternativas e percursos sem portagens/nacionais.
+- **Meteorologia Ponto-a-Ponto (Open-Meteo):** Consulta a previsão horária (temperatura, chuva em mm/h e vento em km/h) para a **hora exata de passagem** na partida, 1/3, 2/3 e chegada.
+- **Copiloto IA (Google Gemini + Fallback Local):** Avalia todas as rotas candidatas, escolhe a mais segura e fluida dentro da tolerância de desvio definida e explica o motivo em Português.
+- **Privacidade da Chave API:** A `GEMINI_API_KEY` pode ser introduzida diretamente no ícone de **Definições (⚙️)** da app, ficando guardada apenas no `localStorage` do dispositivo.
+- **Integração Direta com Google Maps:** Botão rápido para abrir o percurso escolhido na app nativa do Google Maps.
+
+## Como Executar Localmente
+
+```bash
+npm install
+npm run dev
+```
+
+## Como Publicar no GitHub Pages
+
+1. Faz *push* destes ficheiros para o teu repositório GitHub.
+2. Executa o build (`npm run build`) ou configura uma GitHub Action para publicar a pasta `dist/`.
