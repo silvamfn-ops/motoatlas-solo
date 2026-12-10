@@ -4,7 +4,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Garantir contraste elevado em TODOS os campos de texto e seletores (nunca letra branca em fundo branco) */
+/* Garantir contraste elevado em TODOS os campos de texto e seletores */
 input,
 select,
 textarea {
@@ -48,4 +48,6 @@ select option {
 .leaflet-container {
   background: #0f172a !important;
   font-family: inherit;
+  width: 100%;
+  height: 100%;
 }

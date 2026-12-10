@@ -7,9 +7,18 @@ export interface LocalPonto {
   lng: number;
 }
 
+export interface PassoNavegacao {
+  instrucao: string;
+  rua: string;
+  distanciaM: number;
+  tipo: string;
+  modificador?: string;
+}
+
 export interface RotaCompleta extends RotaCandidata {
   coordenadas: Array<[number, number]>;
   tipoVia: 'rapida' | 'sem_portagens' | 'nacionais';
+  passos: PassoNavegacao[];
 }
 
 export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
@@ -31,6 +40,20 @@ export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
       lng: parseFloat(item.lon),
     };
   });
+}
+
+function traduzirManobra(type: string, modifier?: string): string {
+  if (type === 'arrive') return 'Chegada ao destino';
+  if (type === 'depart') return 'Iniciar marcha';
+  if (type === 'roundabout' || type === 'rotary') return 'Entrar na rotunda';
+  if (modifier === 'left') return 'Virar à esquerda';
+  if (modifier === 'sharp left') return 'Curva fechada à esquerda';
+  if (modifier === 'slight left') return 'Manter à esquerda';
+  if (modifier === 'right') return 'Virar à direita';
+  if (modifier === 'sharp right') return 'Curva fechada à direita';
+  if (modifier === 'slight right') return 'Manter à direita';
+  if (modifier === 'uturn') return 'Inversão de marcha';
+  return 'Seguir em frente';
 }
 
 export async function calcularRotasAlternativas(
@@ -62,9 +85,18 @@ export async function calcularRotasAlternativas(
     const distanciaKm = Math.round(route.distance / 1000);
     const tempoEstimadoMin = Math.max(1, Math.round(route.duration / 60));
 
+    const stepsRaw = route.legs?.[0]?.steps || [];
+    const passos: PassoNavegacao[] = stepsRaw.map((s: any) => ({
+      instrucao: traduzirManobra(s.maneuver?.type, s.maneuver?.modifier),
+      rua: s.ref || s.name || 'Estrada sem nome',
+      distanciaM: Math.round(s.distance || 0),
+      tipo: s.maneuver?.type || 'continue',
+      modificador: s.maneuver?.modifier,
+    }));
+
     const vias = Array.from(
       new Set(
-        (route.legs?.[0]?.steps || [])
+        stepsRaw
           .map((s: any) => s.ref || s.name)
           .filter((n: string) => n && n.length > 1)
       )
@@ -82,6 +114,7 @@ export async function calcularRotasAlternativas(
       incidentes: [],
       coordenadas: coordsLatLng,
       tipoVia,
+      passos,
       pontosAmostragem: extrairPontosAmostragem(coordsObj, tempoEstimadoMin, horaPartida),
     };
   };

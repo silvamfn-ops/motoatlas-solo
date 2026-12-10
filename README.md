@@ -1,10 +1,10 @@
-# MotoAtlas Solo • Copiloto IA (v1.2.1)
+# MotoAtlas Solo • Copiloto IA (v1.2.2)
 
-Aplicação de navegação GPS individual para motociclistas, otimizada para utilização em modo paisagem (*landscape*) e manuseamento com luvas.
+Aplicação de navegação GPS individual para motociclistas, otimizada para utilização horizontal (*landscape*) no suporte da mota e manuseamento com luvas.
 
-## Melhorias incluídas nesta versão
+## Novidades na v1.2.2
 
-- **Build 100% compatível com GitHub Actions / GitHub Pages:** Inclui `leaflet` nas dependências e `types: ["vite/client"]` no `tsconfig.json`.
-- **Contraste Total em Campos de Escrita:** Todos os `input` e `select` usam fundo escuro sólido (`#0f172a`) com texto branco de alto contraste (`#f8fafc`), eliminando texto invisível.
-- **Ergonomia "Modo Mota":** Botões e campos com altura mínima de `50px–54px` e fonte ampliada (`16px+`) para toque seguro com luvas.
-- **Copiloto IA na Navegação A → B:** Cruza rotas alternativas (OSRM) com previsão meteorológica horária ponto-a-ponto (Open-Meteo) e decisão assistida por Google Gemini.
+- **Vista Lado-a-Lado (*Split-Screen*) em Landscape:** As indicações Turn-by-Turn e a escolha de rota IA ficam à esquerda (`44%`) e o mapa interativo permanece sempre visível à direita (`56%`), sem nunca desaparecer ou ser empurrado para fora do ecrã.
+- **Botão "Expandir Mapa / Mostrar Indicações":** Permite alternar com um toque de luva entre mapa em ecrã total e vista dividida.
+- **Botão "Ecrã Cheio" com Bloqueio Horizontal:** Evita rotações acidentais do ecrã durante a condução.
+- **Recálculo Automático do Mapa (`ResizeObserver` + `invalidateSize`):** Elimina ecrãs cinzentos ao abrir o mapa da rota.

@@ -9,6 +9,7 @@ interface MapViewProps {
   rotaAtivaId?: string;
   onSelectRota: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
+  layoutTrigger?: any;
 }
 
 export const FreeRideView: React.FC<MapViewProps> = ({
@@ -18,6 +19,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   rotaAtivaId,
   onSelectRota,
   onMapClick,
+  layoutTrigger,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -42,7 +44,25 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     }
 
     mapInstanceRef.current = map;
+
+    // Observa mudanças de tamanho (rotação landscape/portrait ou toggle split-screen)
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    resizeObserver.observe(mapContainerRef.current);
+
+    return () => {
+      resizeObserver.disconnect();
+    };
   }, [onMapClick]);
+
+  // Força recálculo de tamanho do Leaflet sempre que alternar entre Mapa Cheio / Split-Screen
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      mapInstanceRef.current?.invalidateSize();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [layoutTrigger]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -102,11 +122,12 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
 
     if (bounds.isValid()) {
-      map.fitBounds(bounds, { padding: [55, 55], maxZoom: 14 });
+      map.invalidateSize();
+      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 14 });
     }
   }, [origem, destino, rotas, rotaAtivaId, onSelectRota]);
 
-  return <div ref={mapContainerRef} className="w-full h-full z-0" />;
+  return <div ref={mapContainerRef} className="w-full h-full min-h-[220px] z-0" />;
 };
 
 export default FreeRideView;
