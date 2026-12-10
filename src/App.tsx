@@ -25,10 +25,15 @@ import {
   RefreshCw,
   Trash2,
   Compass,
+  Camera,
+  Fuel,
+  Coffee,
+  Bike,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
 import { ManeuverArrow, LaneGuidanceBar } from './components/ManeuverArrow';
+import { MotoBrandLogo } from './components/MotoBrandLogo';
 import {
   calcularRotasAlternativas,
   LocalPonto,
@@ -42,11 +47,14 @@ import {
   PONTOS_NEGROS_ANSR,
   PontoNegroANSR,
 } from './data/pontosNegrosPT';
+import { RADARES_SINCRO_PT, RadarSINCRO } from './data/radaresPT';
+import { MARCAS_MOTA } from './data/marcasMota';
 import {
   converterGPXParaRotaCompleta,
   parseGPXParaRota,
   RotaGPXSalva,
 } from './services/gpxService';
+import { ParagemRota, procurarParagensNaRota } from './services/poiRouteService';
 
 const LOCAIS_INICIAIS: LocalPonto[] = [
   {
@@ -66,6 +74,9 @@ const LOCAIS_INICIAIS: LocalPonto[] = [
 export default function App() {
   const [mostrarSplash, setMostrarSplash] = useState<boolean>(true);
 
+  const [marcaMotaId, setMarcaMotaId] = useState<string>(
+    () => localStorage.getItem('motoatlas_marca_mota') || 'motoatlas'
+  );
   const [geminiKey, setGeminiKey] = useState<string>(
     () =>
       localStorage.getItem('gemini_api_key') ||
@@ -81,6 +92,7 @@ export default function App() {
   const [iaAtiva, setIaAtiva] = useState<boolean>(true);
   const [vozAtiva, setVozAtiva] = useState<boolean>(true);
   const [alertasPontosNegrosAtivos, setAlertasPontosNegrosAtivos] = useState<boolean>(true);
+  const [alertasRadaresAtivos, setAlertasRadaresAtivos] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
   const [mapaClaro, setMapaClaro] = useState<boolean>(false);
   const [wakeLockAtivo, setWakeLockAtivo] = useState<boolean>(false);
@@ -99,7 +111,6 @@ export default function App() {
   const [novoLocalQuery, setNovoLocalQuery] = useState('');
   const [adicionandoLocal, setAdicionandoLocal] = useState(false);
 
-  // Rotas GPX importadas e guardadas no dispositivo
   const [rotasGpxSalvas, setRotasGpxSalvas] = useState<RotaGPXSalva[]>(() => {
     try {
       const saved = localStorage.getItem('motoatlas_rotas_gpx');
@@ -122,12 +133,18 @@ export default function App() {
   });
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
+  const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
   const [velocidadeAtualKmh, setVelocidadeAtualKmh] = useState<number>(0);
   const [indicePassoAtivo, setIndicePassoAtivo] = useState<number>(0);
   const [distanciaAteManobraMetros, setDistanciaAteManobraMetros] = useState<number | null>(null);
   const [seguirMotoNoMapa, setSeguirMotoNoMapa] = useState<boolean>(true);
   const [aRecalcularRota, setARecalcularRota] = useState<boolean>(false);
   const [modoTrilhoGpxAtivo, setModoTrilhoGpxAtivo] = useState<boolean>(false);
+
+  // Paragens rápidas na rota (Combustível / Café)
+  const [modalParagensAberto, setModalParagensAberto] = useState<'combustivel' | 'cafe' | null>(null);
+  const [paragensEncontradas, setParagensEncontradas] = useState<ParagemRota[]>([]);
+  const [aProcurarParagens, setAProcurarParagens] = useState<boolean>(false);
 
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
@@ -139,6 +156,12 @@ export default function App() {
     distanciaMetros: number;
   } | null>(null);
   const pontosNegrosAnunciadosRef = useRef<Set<string>>(new Set());
+
+  const [radarProximo, setRadarProximo] = useState<{
+    radar: RadarSINCRO;
+    distanciaMetros: number;
+  } | null>(null);
+  const radaresAnunciadosRef = useRef<Set<string>>(new Set());
 
   const [queryPesquisa, setQueryPesquisa] = useState('');
   const [sugestoesPesquisa, setSugestoesPesquisa] = useState<LocalPonto[]>([]);
@@ -154,8 +177,13 @@ export default function App() {
   const [emNavegacao, setEmNavegacao] = useState(false);
   const [soMapaExpandido, setSoMapaExpandido] = useState(false);
 
+  const marcaAtivaObj = useMemo(
+    () => MARCAS_MOTA.find((m) => m.id === marcaMotaId) || MARCAS_MOTA[0],
+    [marcaMotaId]
+  );
+
   useEffect(() => {
-    const timer = setTimeout(() => setMostrarSplash(false), 1800);
+    const timer = setTimeout(() => setMostrarSplash(false), 2000);
     return () => clearTimeout(timer);
   }, []);
 
@@ -181,7 +209,6 @@ export default function App() {
     [vozAtiva]
   );
 
-  // Screen Wake Lock API: mantém o ecrã sempre ligado durante a condução
   useEffect(() => {
     const gerirWakeLock = async () => {
       const nav = navigator as any;
@@ -233,7 +260,6 @@ export default function App() {
     return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
   }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
 
-  // Motor de Navegação Real: Avanço automático de manobras + Recálculo Off-Route (>75m fora da linha)
   useEffect(() => {
     if (!emNavegacao || !rotaSelecionada || !posicaoGpsAtual || !destino) {
       setDistanciaAteManobraMetros(null);
@@ -263,7 +289,6 @@ export default function App() {
       }
     }
 
-    // Deteção de saída da rota (Off-Route Rerouting) — apenas em rotas dinâmicas A->B
     if (!modoTrilhoGpxAtivo && rotaSelecionada.coordenadas.length > 2) {
       const distLinha = distanciaMinimaARotaMetros(
         posicaoGpsAtual.lat,
@@ -290,7 +315,8 @@ export default function App() {
               lat: posicaoGpsAtual.lat,
               lng: posicaoGpsAtual.lng,
             },
-            destino
+            destino,
+            paragemIntermedia
           )
             .then((novasRotas) => {
               if (novasRotas.length > 0) {
@@ -313,12 +339,55 @@ export default function App() {
     rotaSelecionada,
     indicePassoAtivo,
     destino,
+    paragemIntermedia,
     modoTrilhoGpxAtivo,
     aRecalcularRota,
     falarTexto,
   ]);
 
-  // Geofencing em tempo real para Pontos Negros ANSR
+  // Geofencing Radares SINCRO ANSR (cruzado com tolerância Excesso Radar)
+  useEffect(() => {
+    if (!alertasRadaresAtivos || !posicaoGpsAtual || appEncerrada) {
+      setRadarProximo(null);
+      return;
+    }
+
+    let maisProximo: { radar: RadarSINCRO; distanciaMetros: number } | null = null;
+
+    for (const rad of RADARES_SINCRO_PT) {
+      const dist = calcularDistanciaMetros(
+        posicaoGpsAtual.lat,
+        posicaoGpsAtual.lng,
+        rad.lat,
+        rad.lng
+      );
+      if (dist <= rad.raioAlertaMetros) {
+        if (!maisProximo || dist < maisProximo.distanciaMetros) {
+          maisProximo = { radar: rad, distanciaMetros: dist };
+        }
+      } else if (dist > rad.raioAlertaMetros + 300) {
+        radaresAnunciadosRef.current.delete(rad.id);
+      }
+    }
+
+    setRadarProximo(maisProximo);
+
+    if (maisProximo && !radaresAnunciadosRef.current.has(maisProximo.radar.id)) {
+      radaresAnunciadosRef.current.add(maisProximo.radar.id);
+      const tipoTxt =
+        maisProximo.radar.tipo === 'velocidade_media'
+          ? 'radar de velocidade média'
+          : 'radar fixo';
+      const acimaLimite = velocidadeAtualKmh > maisProximo.radar.limiteKmh + excessoVelocidade;
+      falarTexto(
+        `${acimaLimite ? 'Atenção, excesso de velocidade! ' : ''}Aproximação de ${tipoTxt} na ${
+          maisProximo.radar.via
+        }, limite ${maisProximo.radar.limiteKmh} quilómetros por hora.`
+      );
+    }
+  }, [posicaoGpsAtual, alertasRadaresAtivos, appEncerrada, velocidadeAtualKmh, excessoVelocidade, falarTexto]);
+
+  // Geofencing Pontos Negros ANSR
   useEffect(() => {
     if (!alertasPontosNegrosAtivos || !posicaoGpsAtual || appEncerrada) {
       setPontoNegroProximo(null);
@@ -407,10 +476,12 @@ export default function App() {
       setEmNavegacao(false);
       setModoMinimalistaPreto(false);
       setDestino(null);
+      setParagemIntermedia(null);
       setRotas([]);
       setDecisaoIA(null);
       setVelocidadeAtualKmh(0);
       setPontoNegroProximo(null);
+      setRadarProximo(null);
       setAppEncerrada(true);
     }
   };
@@ -485,6 +556,7 @@ export default function App() {
     const fim = gpx.coordenadas[gpx.coordenadas.length - 1];
 
     setModoTrilhoGpxAtivo(true);
+    setParagemIntermedia(null);
     setOrigemRota({ nome: `Início: ${gpx.nome}`, lat: inicio[0], lng: inicio[1] });
     setDestino({ nome: gpx.nome, lat: fim[0], lng: fim[1] });
     setRotas([rotaCompleta]);
@@ -496,6 +568,23 @@ export default function App() {
     setSoMapaExpandido(false);
     setEcraAtivo('mapa_rota');
     falarTexto(`Trilho GPX ${gpx.nome} carregado, com ${gpx.distanciaKm} quilómetros.`);
+  };
+
+  const handleAbrirParagensRota = async (categoria: 'combustivel' | 'cafe') => {
+    if (!rotaSelecionada) return;
+    setModalParagensAberto(categoria);
+    setAProcurarParagens(true);
+    setParagensEncontradas([]);
+    const lista = await procurarParagensNaRota(rotaSelecionada.coordenadas, categoria);
+    setParagensEncontradas(lista);
+    setAProcurarParagens(false);
+  };
+
+  const handleAdicionarParagemAoTrajeto = (paragem: ParagemRota) => {
+    setParagemIntermedia(paragem);
+    setModalParagensAberto(null);
+    setModoTrilhoGpxAtivo(false);
+    falarTexto(`Paragem adicionada: ${paragem.nome}. A recalcular rota.`);
   };
 
   const handleExecutarPesquisa = async (e?: React.FormEvent) => {
@@ -523,6 +612,7 @@ export default function App() {
 
   const iniciarTrajetoParaDestino = (dest: LocalPonto) => {
     setModoTrilhoGpxAtivo(false);
+    setParagemIntermedia(null);
     if (posicaoGpsAtual) {
       setOrigemRota({
         nome: 'Posição GPS Atual',
@@ -547,10 +637,9 @@ export default function App() {
     setCarregandoRotas(true);
     setCarregandoIA(true);
     setRotaManualId(null);
-    setEmNavegacao(false);
     setModoAtivo(iaAtiva ? 'ia' : 'rapida');
 
-    calcularRotasAlternativas(origemRota, destino)
+    calcularRotasAlternativas(origemRota, destino, paragemIntermedia)
       .then(async (rotasCalculadas) => {
         if (cancelado) return;
         setRotas(rotasCalculadas);
@@ -576,10 +665,10 @@ export default function App() {
     return () => {
       cancelado = true;
     };
-  }, [origemRota, destino, geminiKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
+  }, [origemRota, destino, paragemIntermedia, geminiKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
 
   // ============================================================================
-  // SPLASH SCREEN COM LOGOTIPO OFICIAL MOTOATLAS SOLO
+  // SPLASH SCREEN PERSONALIZÁVEL POR MARCA DE MOTA
   // ============================================================================
   if (mostrarSplash) {
     return (
@@ -588,21 +677,28 @@ export default function App() {
         className="fixed inset-0 z-[9999] bg-slate-950 flex flex-col items-center justify-center p-6 select-none cursor-pointer"
       >
         <div className="relative flex flex-col items-center gap-4">
-          <img
-            src="./logo.png"
-            alt="MotoAtlas Solo"
-            className="w-32 h-32 sm:w-40 sm:h-40 rounded-[28px] shadow-2xl shadow-sky-500/20 animate-logo-pulse"
-          />
+          <MotoBrandLogo marcaId={marcaMotaId} size="lg" />
           <div className="text-center space-y-1">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-              MotoAtlas <span className="text-amber-400">Solo</span>
+              MotoAtlas{' '}
+              <span style={{ color: marcaAtivaObj.corPrimaria }}>
+                {marcaMotaId === 'motoatlas' ? 'Solo' : marcaAtivaObj.nome}
+              </span>
             </h1>
-            <p className="text-xs sm:text-sm font-semibold text-sky-300 tracking-wide uppercase">
-              Cockpit • Pontos Negros ANSR • Copiloto IA
+            <p
+              className="text-xs sm:text-sm font-bold tracking-wide uppercase"
+              style={{ color: marcaAtivaObj.corSecundaria }}
+            >
+              {marcaAtivaObj.lema}
             </p>
           </div>
-          <div className="w-40 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-2">
-            <div className="h-full bg-gradient-to-r from-sky-400 via-emerald-400 to-amber-400 w-full animate-pulse" />
+          <div className="w-44 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-2">
+            <div
+              className="h-full w-full animate-pulse"
+              style={{
+                background: `linear-gradient(90deg, ${marcaAtivaObj.corPrimaria}, ${marcaAtivaObj.corSecundaria})`,
+              }}
+            />
           </div>
         </div>
       </div>
@@ -615,15 +711,13 @@ export default function App() {
   if (appEncerrada) {
     return (
       <div className="min-h-screen w-screen bg-slate-950 text-white p-6 flex flex-col items-center justify-center text-center gap-5 select-none">
-        <img
-          src="./logo.png"
-          alt="MotoAtlas Solo"
-          className="w-24 h-24 rounded-2xl opacity-75 grayscale"
-        />
+        <div className="opacity-75 grayscale">
+          <MotoBrandLogo marcaId={marcaMotaId} size="lg" />
+        </div>
         <div className="space-y-1">
           <h1 className="text-2xl font-extrabold text-white">MotoAtlas Solo Encerrado</h1>
           <p className="text-sm text-slate-400">
-            GPS, alertas ANSR e guia por voz desligados para poupar bateria.
+            GPS, radares, alertas ANSR e guia por voz desligados para poupar bateria.
           </p>
         </div>
         <button
@@ -647,22 +741,21 @@ export default function App() {
       <div className="min-h-screen w-full max-w-full bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-x-hidden overflow-y-auto">
         <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="./logo.png"
-              alt="Logo MotoAtlas Solo"
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl shadow-md border border-slate-700 shrink-0"
-            />
+            <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
-                  MotoAtlas <span className="text-amber-400">Solo</span>
+                  MotoAtlas{' '}
+                  <span style={{ color: marcaAtivaObj.corPrimaria }}>
+                    {marcaMotaId === 'motoatlas' ? 'Solo' : marcaAtivaObj.nome}
+                  </span>
                 </h1>
                 <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full shrink-0">
                   ● GPS {precisaoGpsMetros ? `±${precisaoGpsMetros}m` : 'Ativo'}
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
-                Navegação Real • Pontos Negros ANSR ({PONTOS_NEGROS_ANSR.length}) • Trilhos GPX
+                {RADARES_SINCRO_PT.length} Radares SINCRO • {PONTOS_NEGROS_ANSR.length} Pontos Negros ANSR • GPX
               </p>
             </div>
           </div>
@@ -682,7 +775,7 @@ export default function App() {
               className="h-11 px-2.5 sm:px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm flex items-center gap-1.5"
             >
               <Settings className="w-4 h-4 text-amber-400" />
-              <span className="hidden sm:inline">Config IA</span>
+              <span className="hidden sm:inline">Config & Marca</span>
             </button>
 
             <button
@@ -704,7 +797,7 @@ export default function App() {
                   <span className="truncate">Ir de Ponto A → B</span>
                 </div>
                 <div className="text-xs sm:text-sm text-sky-100 font-medium mt-0.5 truncate">
-                  IA Inteligente, Recálculo Automático, S/ Portagens ou Nacionais
+                  Radares SINCRO, Pontos Negros ANSR, Paragens & Copiloto IA
                 </div>
               </div>
 
@@ -805,45 +898,58 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 <button
                   onClick={() => setIaAtiva(!iaAtiva)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 border-2 transition-all ${
+                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     iaAtiva
                       ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
                   }`}
                 >
-                  <span>✨ IA {iaAtiva ? 'On' : 'Off'}</span>
+                  <span>✨ IA</span>
+                  <span>{iaAtiva ? 'On' : 'Off'}</span>
+                </button>
+
+                <button
+                  onClick={() => setAlertasRadaresAtivos(!alertasRadaresAtivos)}
+                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                    alertasRadaresAtivos
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Radares</span>
                 </button>
 
                 <button
                   onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 border-2 transition-all ${
+                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     alertasPontosNegrosAtivos
                       ? 'bg-rose-500/20 border-rose-500 text-rose-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
                   }`}
                 >
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>ANSR {alertasPontosNegrosAtivos ? 'On' : 'Off'}</span>
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>ANSR</span>
                 </button>
 
                 <button
                   onClick={() => setVozAtiva(!vozAtiva)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 border-2 transition-all ${
+                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     vozAtiva
                       ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
                   }`}
                 >
-                  {vozAtiva ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                  <span>Voz {vozAtiva ? 'On' : 'Off'}</span>
+                  {vozAtiva ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span>Voz</span>
                 </button>
               </div>
             </div>
 
-            {/* LEITOR COMPLETO DE ROTAS GPX */}
+            {/* LEITOR DE ROTAS GPX */}
             <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
@@ -895,7 +1001,7 @@ export default function App() {
               ) : (
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Importa ficheiros <strong className="text-sky-300">.gpx</strong> para seguir
-                  trilhos personalizados no Cockpit com alertas ANSR ativos.
+                  trilhos personalizados no Cockpit com alertas de radares e ANSR.
                 </p>
               )}
             </div>
@@ -1017,22 +1123,26 @@ export default function App() {
   }
 
   // ============================================================================
-  // ECRÃ 3: DEFINIÇÕES DO COPILOTO IA
+  // ECRÃ 3: DEFINIÇÕES DO COPILOTO IA & PERSONALIZAÇÃO DA MARCA DA MOTA
   // ============================================================================
   if (ecraAtivo === 'definicoes') {
     return (
-      <div className="min-h-screen w-full bg-slate-950 text-white p-4 flex items-center justify-center">
+      <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-5 flex items-center justify-center overflow-y-auto">
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
             localStorage.setItem('gemini_api_key', geminiKey.trim());
             localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
             setEcraAtivo('home');
           }}
-          className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 w-full max-w-lg space-y-4 shadow-2xl"
+          className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 w-full max-w-2xl space-y-4 shadow-2xl my-auto"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-extrabold text-white">✨ Configuração do Copiloto IA</h2>
+            <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
+              <Bike className="w-5 h-5 text-amber-400" />
+              <span>Personalização da Mota & Copiloto IA</span>
+            </h2>
             <button
               type="button"
               onClick={() => setEcraAtivo('home')}
@@ -1042,7 +1152,54 @@ export default function App() {
             </button>
           </div>
 
-          <div className="space-y-1.5">
+          {/* Seletor de Marca da Mota para o Splash Screen e Cabeçalho */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-sm font-extrabold text-amber-300">
+                Emblema da Mota (Splash Screen & Cockpit):
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
+                  setEcraAtivo('home');
+                  setMostrarSplash(true);
+                  setTimeout(() => setMostrarSplash(false), 2000);
+                }}
+                className="text-xs font-extrabold text-sky-300 underline"
+              >
+                Pré-visualizar Splash
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+              {MARCAS_MOTA.map((marca) => {
+                const selecionada = marcaMotaId === marca.id;
+                return (
+                  <button
+                    key={marca.id}
+                    type="button"
+                    onClick={() => setMarcaMotaId(marca.id)}
+                    className={`p-2.5 rounded-xl border-2 text-left flex items-center gap-2 transition-all ${
+                      selecionada
+                        ? 'bg-slate-800 border-amber-400 shadow-md'
+                        : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0"
+                      style={{ backgroundColor: marca.corPrimaria }}
+                    />
+                    <span className="text-xs font-extrabold text-white truncate">
+                      {marca.nome}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-slate-800">
             <label className="text-sm font-bold text-slate-200">
               Google Gemini API Key (opcional)
             </label>
@@ -1053,10 +1210,6 @@ export default function App() {
               placeholder="AIzaSy..."
               className="w-full rounded-xl px-4 py-3 text-base"
             />
-            <p className="text-xs text-slate-400">
-              Guardada apenas localmente no dispositivo. Sem chave, a app usa a análise
-              meteorológica Open-Meteo e os Pontos Negros ANSR.
-            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -1100,7 +1253,7 @@ export default function App() {
   const passosLista = rotaSelecionada?.passos || [];
   const passoAtual = passosLista[indicePassoAtivo] || passosLista[0];
   const proximoPasso = passosLista[indicePassoAtivo + 1];
-  const limiteVia = passoAtual?.limiteViaKmh ?? 50;
+  const limiteVia = radarProximo ? radarProximo.radar.limiteKmh : passoAtual?.limiteViaKmh ?? 50;
   const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
   const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
 
@@ -1120,15 +1273,18 @@ export default function App() {
     const msgManobra = passoAtual
       ? `Em ${distanciaExibidaMetros} metros, ${passoAtual.instrucao} na ${passoAtual.rua}.`
       : '';
+    const msgRad =
+      rotaSelecionada && rotaSelecionada.radaresRota.length > 0
+        ? `${rotaSelecionada.radaresRota.length} radares SINCRO no trajeto.`
+        : '';
     const msgPn =
       rotaSelecionada && rotaSelecionada.pontosNegrosRota.length > 0
-        ? `Atenção a ${rotaSelecionada.pontosNegrosRota.length} pontos negros ANSR no percurso.`
+        ? `Atenção a ${rotaSelecionada.pontosNegrosRota.length} pontos negros ANSR.`
         : '';
     const msgClima = climaAtual
       ? `Temperatura ${climaAtual.temperaturaC} graus, vento ${climaAtual.ventoKmh} quilómetros por hora.`
       : '';
-    const msgIA = decisaoIA?.justificacao || '';
-    falarTexto(`${msgManobra} ${msgPn} ${msgClima} ${msgIA}`);
+    falarTexto(`${msgManobra} ${msgRad} ${msgPn} ${msgClima}`);
   };
 
   const avancarProximoPasso = () => {
@@ -1153,7 +1309,7 @@ export default function App() {
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <img src="./logo.png" alt="" className="w-8 h-8 rounded-lg" />
+            <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
             <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-400 truncate">
               {destino?.nome}
             </span>
@@ -1188,6 +1344,30 @@ export default function App() {
           </div>
         </div>
 
+        {/* Banner de Radar SINCRO no Ecrã Preto */}
+        {radarProximo && (
+          <div
+            className={`border-2 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 ${
+              emExcesso
+                ? 'bg-rose-950 border-rose-500 animate-pulse'
+                : 'bg-amber-950/90 border-amber-400'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Camera className="w-7 h-7 text-amber-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-black uppercase text-amber-300">
+                  📷 RADAR SINCRO ({radarProximo.radar.via}) • A {radarProximo.distanciaMetros} m • LIMITE {radarProximo.radar.limiteKmh} KM/H
+                </div>
+                <div className="text-xs text-white truncate">
+                  {radarProximo.radar.local} ({radarProximo.radar.tipo === 'velocidade_media' ? 'Velocidade Média' : 'Radar Fixo'})
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Banner de Ponto Negro ANSR no Ecrã Preto */}
         {pontoNegroProximo && (
           <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
             <div className="flex items-center gap-3 min-w-0">
@@ -1316,6 +1496,28 @@ export default function App() {
             </div>
           )}
 
+          {/* ALERTA DE RADAR SINCRO EM TEMPO REAL */}
+          {radarProximo && (
+            <div
+              className={`mx-2.5 mt-2 border-2 rounded-2xl p-2 flex items-center gap-2 shrink-0 ${
+                emExcesso
+                  ? 'bg-rose-950 border-rose-500 animate-pulse'
+                  : 'bg-amber-950/90 border-amber-400'
+              }`}
+            >
+              <Camera className="w-5 h-5 text-amber-300 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-black uppercase text-amber-300 truncate">
+                  📷 RADAR SINCRO ({radarProximo.radar.via}) • {radarProximo.distanciaMetros} m • {radarProximo.radar.limiteKmh} KM/H
+                </div>
+                <div className="text-[11px] font-medium text-white truncate">
+                  {radarProximo.radar.local} ({radarProximo.radar.tipo === 'velocidade_media' ? 'Velocidade Média' : 'Fixo'})
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ALERTA DE PONTO NEGRO ANSR EM TEMPO REAL */}
           {pontoNegroProximo && (
             <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2 flex items-center gap-2 animate-pulse shrink-0">
               <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
@@ -1423,10 +1625,42 @@ export default function App() {
                     </span>
                   </div>
                   <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
-                    Limite Via (+{excessoVelocidade})
+                    {radarProximo ? 'Radar SINCRO' : `Limite (+${excessoVelocidade})`}
                   </span>
                 </div>
               </div>
+
+              {/* Botões Rápidos de Paragem na Rota (Combustível / Café) */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => handleAbrirParagensRota('combustivel')}
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-extrabold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 min-h-[38px]"
+                >
+                  <Fuel className="w-4 h-4" />
+                  <span>Gasolina na Rota</span>
+                </button>
+                <button
+                  onClick={() => handleAbrirParagensRota('cafe')}
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-extrabold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 min-h-[38px]"
+                >
+                  <Coffee className="w-4 h-4" />
+                  <span>Café na Rota</span>
+                </button>
+              </div>
+
+              {paragemIntermedia && (
+                <div className="bg-cyan-950/80 border border-cyan-500/60 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-cyan-200 font-bold truncate">
+                    ⛽ Paragem: {paragemIntermedia.nome}
+                  </span>
+                  <button
+                    onClick={() => setParagemIntermedia(null)}
+                    className="text-rose-300 font-extrabold text-[11px] shrink-0"
+                  >
+                    Remover
+                  </button>
+                </div>
+              )}
 
               <div className="bg-slate-800/90 border border-amber-500/50 rounded-2xl p-2 flex items-center justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
@@ -1439,9 +1673,13 @@ export default function App() {
                       <Wind className="w-3.5 h-3.5" />
                       {climaAtual ? `${climaAtual.ventoKmh} km/h` : '--'}
                     </span>
+                    <span className="flex items-center gap-1 text-amber-300">
+                      <Camera className="w-3.5 h-3.5" />
+                      {rotaSelecionada.radaresRota.length}
+                    </span>
                     <span className="flex items-center gap-1 text-rose-300">
                       <ShieldAlert className="w-3.5 h-3.5" />
-                      {rotaSelecionada.pontosNegrosRota.length} ANSR
+                      {rotaSelecionada.pontosNegrosRota.length}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-200 truncate">
@@ -1524,7 +1762,7 @@ export default function App() {
               <MapPin className="w-8 h-8 text-amber-400" />
               <div className="text-sm font-extrabold text-white">
                 {carregandoRotas
-                  ? 'A calcular alternativas, pontos negros ANSR e clima...'
+                  ? 'A calcular alternativas, radares SINCRO, pontos negros e clima...'
                   : 'Toca em qualquer ponto do mapa para marcar o destino'}
               </div>
             </div>
@@ -1532,10 +1770,63 @@ export default function App() {
         </aside>
       )}
 
+      {/* MODAL DE PARAGENS NA ROTA (COMBUSTÍVEL / CAFÉ) */}
+      {modalParagensAberto && (
+        <div className="fixed inset-0 z-[4000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 w-full max-w-md space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                {modalParagensAberto === 'combustivel' ? (
+                  <>
+                    <Fuel className="w-5 h-5 text-amber-400" />
+                    <span>Postos de Combustível na Rota</span>
+                  </>
+                ) : (
+                  <>
+                    <Coffee className="w-5 h-5 text-sky-400" />
+                    <span>Cafés & Restaurantes na Rota</span>
+                  </>
+                )}
+              </h3>
+              <button
+                onClick={() => setModalParagensAberto(null)}
+                className="p-2 rounded-xl bg-slate-800 text-slate-300"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {aProcurarParagens ? (
+              <div className="py-6 text-center text-sm font-bold text-amber-300 animate-pulse">
+                A procurar paragens junto ao percurso...
+              </div>
+            ) : paragensEncontradas.length > 0 ? (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {paragensEncontradas.map((p, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => handleAdicionarParagemAoTrajeto(p)}
+                    className="w-full text-left bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-2xl p-3 transition-all"
+                  >
+                    <div className="text-sm font-extrabold text-white">{p.nome}</div>
+                    <div className="text-xs text-slate-300">{p.subtitulo}</div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="py-6 text-center text-xs text-slate-400">
+                Nenhuma paragem encontrada num raio de 1,5 km deste trajeto.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <main className="relative flex-1 h-full w-full z-10">
         <FreeRideView
           origem={origemRota}
           posicaoMoto={posicaoGpsAtual}
+          paragemIntermedia={paragemIntermedia}
           destino={destino}
           rotas={rotas}
           rotaAtivaId={rotaSelecionada?.id}
@@ -1543,6 +1834,7 @@ export default function App() {
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
           modoClaro={mapaClaro}
           mostrarPontosNegros={alertasPontosNegrosAtivos}
+          mostrarRadares={alertasRadaresAtivos}
           seguirMoto={emNavegacao && seguirMotoNoMapa}
           onUserDragMap={() => setSeguirMotoNoMapa(false)}
           onMapClick={(lat, lng) => {
@@ -1557,6 +1849,18 @@ export default function App() {
         />
 
         <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+          <button
+            onClick={() => setAlertasRadaresAtivos(!alertasRadaresAtivos)}
+            title="Mostrar/Ocultar Radares SINCRO"
+            className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
+              alertasRadaresAtivos
+                ? 'border-amber-500 text-amber-400'
+                : 'border-slate-600 text-slate-400'
+            }`}
+          >
+            <Camera className="w-5 h-5" />
+          </button>
+
           <button
             onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
             title="Mostrar/Ocultar Pontos Negros ANSR"

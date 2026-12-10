@@ -311,7 +311,6 @@ export function calcularDistanciaMetros(
   return Math.round(R * c);
 }
 
-// Distância mínima de um ponto GPS até uma polilinha (para detetar saída da rota / off-route)
 export function distanciaMinimaARotaMetros(
   lat: number,
   lng: number,

@@ -1,5 +1,6 @@
 import { extrairPontosAmostragem, RotaCandidata } from './aiRouteService';
 import { detetarPontosNegrosNaRota, PontoNegroANSR } from '../data/pontosNegrosPT';
+import { detetarRadaresNaRota, RadarSINCRO } from '../data/radaresPT';
 
 export interface LocalPonto {
   nome: string;
@@ -30,6 +31,7 @@ export interface RotaCompleta extends RotaCandidata {
   tipoVia: 'rapida' | 'sem_portagens' | 'nacionais';
   passos: PassoNavegacao[];
   pontosNegrosRota: PontoNegroANSR[];
+  radaresRota: RadarSINCRO[];
 }
 
 export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
@@ -159,13 +161,18 @@ function extrairFaixasPasso(step: any): FaixaVia[] {
 
 export async function calcularRotasAlternativas(
   origem: LocalPonto,
-  destino: LocalPonto
+  destino: LocalPonto,
+  paragemIntermedia?: LocalPonto | null
 ): Promise<RotaCompleta[]> {
   const horaPartida = new Date();
   const rotas: RotaCompleta[] = [];
 
-  const urlPrincipal = `https://router.project-osrm.org/route/v1/driving/${origem.lng},${origem.lat};${destino.lng},${destino.lat}?overview=full&geometries=geojson&alternatives=true&steps=true`;
-  const urlSemPortagens = `https://router.project-osrm.org/route/v1/driving/${origem.lng},${origem.lat};${destino.lng},${destino.lat}?overview=full&geometries=geojson&exclude=toll&steps=true`;
+  const coordsParam = paragemIntermedia
+    ? `${origem.lng},${origem.lat};${paragemIntermedia.lng},${paragemIntermedia.lat};${destino.lng},${destino.lat}`
+    : `${origem.lng},${origem.lat};${destino.lng},${destino.lat}`;
+
+  const urlPrincipal = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson&alternatives=true&steps=true`;
+  const urlSemPortagens = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson&exclude=toll&steps=true`;
 
   const [resPrincipal, resSemPortagens] = await Promise.allSettled([
     fetch(urlPrincipal).then((r) => r.json()),
@@ -186,7 +193,8 @@ export async function calcularRotasAlternativas(
     const distanciaKm = Math.max(1, Math.round(route.distance / 1000));
     const tempoEstimadoMin = Math.max(1, Math.round(route.duration / 60));
 
-    const stepsRaw = route.legs?.[0]?.steps || [];
+    // Combinar todos os legs (quando há paragem intermédia existem 2 legs)
+    const stepsRaw = (route.legs || []).flatMap((leg: any) => leg.steps || []);
     const passos: PassoNavegacao[] = stepsRaw.map((s: any) => ({
       instrucao: traduzirManobraOSRM(s.maneuver?.type, s.maneuver?.modifier, s.maneuver?.exit),
       rua: s.name || s.ref || 'Via sem nome',
@@ -207,8 +215,12 @@ export async function calcularRotasAlternativas(
       )
     ).slice(0, 3);
 
-    const resumoVias = vias.length > 0 ? `Via ${vias.join(', ')}` : labelPrefix;
+    const prefixoParagem = paragemIntermedia ? `Via ${paragemIntermedia.nome} • ` : '';
+    const resumoVias =
+      vias.length > 0 ? `${prefixoParagem}Via ${vias.join(', ')}` : `${prefixoParagem}${labelPrefix}`;
+
     const pontosNegrosRota = detetarPontosNegrosNaRota(coordsLatLng);
+    const radaresRota = detetarRadaresNaRota(coordsLatLng);
     const viasPontosNegros = Array.from(new Set(pontosNegrosRota.map((p) => p.via)));
 
     return {
@@ -223,6 +235,7 @@ export async function calcularRotasAlternativas(
       tipoVia,
       passos,
       pontosNegrosRota,
+      radaresRota,
       pontosNegrosCount: pontosNegrosRota.length,
       pontosNegrosVias: viasPontosNegros,
       pontosAmostragem: extrairPontosAmostragem(coordsObj, tempoEstimadoMin, horaPartida),

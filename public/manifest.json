@@ -1,7 +1,7 @@
 {
   "name": "MotoAtlas Solo",
   "short_name": "MotoAtlas",
-  "description": "GPS Individual, Cockpit, Pontos Negros ANSR, GPX & Copiloto IA para Motociclistas",
+  "description": "GPS Individual, Radares SINCRO, Pontos Negros ANSR, GPX & Copiloto IA para Motociclistas",
   "start_url": "./",
   "display": "standalone",
   "orientation": "landscape",

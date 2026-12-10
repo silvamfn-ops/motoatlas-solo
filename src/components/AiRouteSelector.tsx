@@ -31,6 +31,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
   ];
 
   const qtdPontosNegros = rotaSelecionada?.pontosNegrosRota?.length || 0;
+  const qtdRadares = rotaSelecionada?.radaresRota?.length || 0;
 
   return (
     <div className="bg-slate-900/98 backdrop-blur-md text-white p-3 space-y-2.5 h-full flex flex-col justify-between overflow-y-auto">
@@ -59,7 +60,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
           {carregandoIA ? (
             <div className="flex items-center gap-2 text-xs font-bold text-amber-300 animate-pulse py-1">
               <span>✨</span>
-              <span>A analisar trânsito, pontos negros ANSR e clima...</span>
+              <span>A analisar trânsito, radares, pontos negros e clima...</span>
             </div>
           ) : decisaoIA ? (
             <>
@@ -125,11 +126,18 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
               </div>
             </div>
 
-            {qtdPontosNegros > 0 && (
-              <span className="shrink-0 bg-rose-600/30 border border-rose-500 text-rose-200 text-[11px] font-extrabold px-2.5 py-1 rounded-xl">
-                ⚠️ {qtdPontosNegros} P. Negro{qtdPontosNegros > 1 ? 's' : ''}
-              </span>
-            )}
+            <div className="flex flex-col items-end gap-1 shrink-0">
+              {qtdRadares > 0 && (
+                <span className="bg-amber-500/25 border border-amber-500 text-amber-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg">
+                  📷 {qtdRadares} Radar{qtdRadares > 1 ? 'es' : ''}
+                </span>
+              )}
+              {qtdPontosNegros > 0 && (
+                <span className="bg-rose-600/30 border border-rose-500 text-rose-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg">
+                  ⚠️ {qtdPontosNegros} P. Negro{qtdPontosNegros > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-12 gap-2">

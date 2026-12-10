@@ -1,3 +1,3 @@
-# MotoAtlas Solo • Motor de Navegação Real, GPX, Pontos Negros ANSR & Copiloto IA (v1.3.0)
+# MotoAtlas Solo • Radares SINCRO, Paragens na Rota & Personalização por Marca (v1.4.0)
 
-Aplicação de navegação GPS individual para motociclistas com seguimento automático no mapa (Auto-Follow), recálculo automático fora de rota, saídas numeradas em rotundas, bloqueio de ecrã ativo (WakeLock), leitor de ficheiros .GPX, antevisão de faixas estilo Waze e alertas de Pontos Negros ANSR.
+Aplicação de navegação GPS individual para motociclistas com base de radares fixos e velocidade média SINCRO, pontos negros ANSR, paragens rápidas na rota (combustível e café), splash screen personalizável por marca de mota (Honda, Yamaha, Suzuki, BMW, Kawasaki, Ducati, KTM, Triumph, Benelli, CFMOTO) e Copiloto IA.

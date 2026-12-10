@@ -2,10 +2,12 @@ import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { LocalPonto, RotaCompleta } from '../services/routingService';
 import { PONTOS_NEGROS_ANSR } from '../data/pontosNegrosPT';
+import { RADARES_SINCRO_PT } from '../data/radaresPT';
 
 interface MapViewProps {
   origem: LocalPonto | null;
   posicaoMoto?: { lat: number; lng: number } | null;
+  paragemIntermedia?: LocalPonto | null;
   destino: LocalPonto | null;
   rotas: RotaCompleta[];
   rotaAtivaId?: string;
@@ -14,6 +16,7 @@ interface MapViewProps {
   layoutTrigger?: any;
   modoClaro?: boolean;
   mostrarPontosNegros?: boolean;
+  mostrarRadares?: boolean;
   seguirMoto?: boolean;
   onUserDragMap?: () => void;
 }
@@ -21,6 +24,7 @@ interface MapViewProps {
 export const FreeRideView: React.FC<MapViewProps> = ({
   origem,
   posicaoMoto,
+  paragemIntermedia,
   destino,
   rotas,
   rotaAtivaId,
@@ -29,6 +33,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   layoutTrigger,
   modoClaro = false,
   mostrarPontosNegros = true,
+  mostrarRadares = true,
   seguirMoto = false,
   onUserDragMap,
 }) => {
@@ -37,6 +42,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layersRef = useRef<L.Layer[]>([]);
   const pontosNegrosLayersRef = useRef<L.Layer[]>([]);
+  const radaresLayersRef = useRef<L.Layer[]>([]);
   const motoMarkerRef = useRef<L.CircleMarker | null>(null);
   const hasFittedBoundsRef = useRef<string>('');
 
@@ -96,6 +102,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     return () => clearTimeout(timer);
   }, [layoutTrigger]);
 
+  // Camada de Pontos Negros ANSR
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
@@ -111,11 +118,11 @@ export const FreeRideView: React.FC<MapViewProps> = ({
         color: '#ef4444',
         weight: 1.5,
         fillColor: '#ef4444',
-        fillOpacity: 0.16,
+        fillOpacity: 0.14,
       }).addTo(map);
 
       const marcadorCentro = L.circleMarker([pn.lat, pn.lng], {
-        radius: 6,
+        radius: 5.5,
         fillColor: '#dc2626',
         color: '#fef08a',
         weight: 2,
@@ -134,7 +141,39 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
   }, [mostrarPontosNegros]);
 
-  // Atualização contínua da posição da Mota + Auto-Follow durante a condução
+  // Camada de Radares SINCRO (âmbar/azul)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    radaresLayersRef.current.forEach((l) => map.removeLayer(l));
+    radaresLayersRef.current = [];
+
+    if (!mostrarRadares) return;
+
+    RADARES_SINCRO_PT.forEach((rad) => {
+      const marcadorRadar = L.circleMarker([rad.lat, rad.lng], {
+        radius: 6.5,
+        fillColor: '#f59e0b',
+        color: '#ffffff',
+        weight: 2,
+        fillOpacity: 1,
+      })
+        .bindPopup(
+          `<div style="font-family:sans-serif;min-width:170px;">
+            <strong style="color:#d97706;">📷 RADAR SINCRO (${rad.via})</strong><br/>
+            <span style="font-size:12px;">${rad.local}</span><br/>
+            <strong>Limite: ${rad.limiteKmh} km/h</strong> (${
+            rad.tipo === 'velocidade_media' ? 'Velocidade Média' : 'Radar Fixo'
+          })
+          </div>`
+        )
+        .addTo(map);
+
+      radaresLayersRef.current.push(marcadorRadar);
+    });
+  }, [mostrarRadares]);
+
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !posicaoMoto) return;
@@ -183,6 +222,20 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       bounds.extend([origem.lat, origem.lng]);
     }
 
+    if (paragemIntermedia) {
+      const mParagem = L.circleMarker([paragemIntermedia.lat, paragemIntermedia.lng], {
+        radius: 9,
+        fillColor: '#06b6d4',
+        color: '#ffffff',
+        weight: 2.5,
+        fillOpacity: 1,
+      })
+        .bindPopup(`<b>Paragem:</b> ${paragemIntermedia.nome}`)
+        .addTo(map);
+      layersRef.current.push(mParagem);
+      bounds.extend([paragemIntermedia.lat, paragemIntermedia.lng]);
+    }
+
     if (destino) {
       const mDestino = L.circleMarker([destino.lat, destino.lng], {
         radius: 10,
@@ -217,12 +270,12 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       }
     });
 
-    const routeKey = `${destino?.lat}-${destino?.lng}-${rotaAtivaId}-${rotas.length}`;
+    const routeKey = `${destino?.lat}-${destino?.lng}-${paragemIntermedia?.lat}-${rotaAtivaId}-${rotas.length}`;
     if (bounds.isValid() && hasFittedBoundsRef.current !== routeKey && !seguirMoto) {
       hasFittedBoundsRef.current = routeKey;
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
     }
-  }, [origem, destino, rotas, rotaAtivaId, onSelectRota, seguirMoto]);
+  }, [origem, paragemIntermedia, destino, rotas, rotaAtivaId, onSelectRota, seguirMoto]);
 
   return <div ref={mapContainerRef} className="w-full h-full min-h-[220px] z-0" />;
 };

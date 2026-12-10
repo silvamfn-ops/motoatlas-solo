@@ -1,5 +1,6 @@
 import { extrairPontosAmostragem } from './aiRouteService';
 import { calcularDistanciaMetros, detetarPontosNegrosNaRota } from '../data/pontosNegrosPT';
+import { detetarRadaresNaRota } from '../data/radaresPT';
 import { RotaCompleta } from './routingService';
 
 export interface RotaGPXSalva {
@@ -64,10 +65,10 @@ export function parseGPXParaRota(xmlText: string, fileName: string): RotaGPXSalv
 export function converterGPXParaRotaCompleta(gpx: RotaGPXSalva): RotaCompleta {
   const tempoEstimadoMin = Math.max(5, Math.round((gpx.distanciaKm / 65) * 60));
   const pontosNegrosRota = detetarPontosNegrosNaRota(gpx.coordenadas);
+  const radaresRota = detetarRadaresNaRota(gpx.coordenadas);
   const viasPontosNegros = Array.from(new Set(pontosNegrosRota.map((p) => p.via)));
   const coordsObj = gpx.coordenadas.map(([lat, lng]) => ({ lat, lng }));
 
-  // Criar pontos de controlo ao longo do GPX para navegação Turn-by-Turn
   const passos = [];
   const total = gpx.coordenadas.length;
   const numWaypoints = Math.min(12, Math.max(2, Math.floor(total / 15)));
@@ -106,6 +107,7 @@ export function converterGPXParaRotaCompleta(gpx: RotaGPXSalva): RotaCompleta {
     tipoVia: 'nacionais',
     passos,
     pontosNegrosRota,
+    radaresRota,
     pontosNegrosCount: pontosNegrosRota.length,
     pontosNegrosVias: viasPontosNegros,
     pontosAmostragem: extrairPontosAmostragem(coordsObj, tempoEstimadoMin, new Date()),
