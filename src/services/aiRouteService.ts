@@ -13,6 +13,8 @@ export interface RotaCandidata {
   atrasoTransitoMin: number;
   temPortagens: boolean;
   incidentes?: string[];
+  pontosNegrosCount?: number;
+  pontosNegrosVias?: string[];
   pontosAmostragem: PontoPercurso[];
 }
 
@@ -147,6 +149,8 @@ export async function avaliarRotasComIA(
         tempo_estimado_min: rota.tempoEstimadoMin,
         atraso_transito_min: rota.atrasoTransitoMin,
         tem_portagens: rota.temPortagens,
+        pontos_negros_ansr: rota.pontosNegrosCount || 0,
+        vias_pontos_negros: rota.pontosNegrosVias || [],
         incidentes: rota.incidentes || [],
         clima_percurso: climaPercurso,
       };
@@ -163,12 +167,28 @@ export async function avaliarRotasComIA(
         const chuvaB = b.clima_percurso.reduce((acc, c) => acc + c.chuvaMm, 0);
         const ventoMaxA = Math.max(...a.clima_percurso.map((c) => c.ventoKmh));
         const ventoMaxB = Math.max(...b.clima_percurso.map((c) => c.ventoKmh));
-        const scoreA = a.tempo_estimado_min + chuvaA * 15 + (ventoMaxA > 40 ? 20 : 0);
-        const scoreB = b.tempo_estimado_min + chuvaB * 15 + (ventoMaxB > 40 ? 20 : 0);
+        const scoreA =
+          a.tempo_estimado_min +
+          chuvaA * 15 +
+          (ventoMaxA > 40 ? 20 : 0) +
+          a.pontos_negros_ansr * 4;
+        const scoreB =
+          b.tempo_estimado_min +
+          chuvaB * 15 +
+          (ventoMaxB > 40 ? 20 : 0) +
+          b.pontos_negros_ansr * 4;
         return scoreA - scoreB;
       })[0] || rotasEnriquecidas[0];
 
     const chuvaTotal = melhorLocal.clima_percurso.reduce((acc, c) => acc + c.chuvaMm, 0);
+    const alertas: string[] = [];
+    if (chuvaTotal > 0) alertas.push('Precipitação prevista no percurso');
+    if (melhorLocal.pontos_negros_ansr > 0) {
+      alertas.push(
+        `${melhorLocal.pontos_negros_ansr} Ponto(s) Negro(s) ANSR (${melhorLocal.vias_pontos_negros.join(', ')})`
+      );
+    }
+
     return {
       rota_escolhida_id: melhorLocal.id,
       etiqueta_curta:
@@ -178,8 +198,7 @@ export async function avaliarRotasComIA(
           ? 'atenção a precipitação prevista no trajeto.'
           : 'sem chuva prevista ao longo do percurso.'
       }`,
-      alertas_ativos:
-        chuvaTotal > 0 ? ['Precipitação prevista no percurso'] : [],
+      alertas_ativos: alertas,
       nivel_confianca: 'medio',
       clima_rota_escolhida: melhorLocal.clima_percurso,
     };
@@ -192,10 +211,10 @@ export async function avaliarRotasComIA(
     const veiculo = opcoes?.veiculo ?? 'mota';
     const tolerancia = opcoes?.toleranciaDesvioMinutos ?? 20;
 
-    const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária para motociclistas (${veiculo}).
-Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando tempo, trânsito, tipo de estrada e condições meteorológicas previstas para a hora exata de passagem em cada ponto.
+    const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária para motociclistas (${veiculo}) em Portugal.
+Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando tempo, pontos negros de sinistralidade ANSR (pontos_negros_ansr), tipo de estrada e condições meteorológicas previstas para a hora exata de passagem em cada ponto.
 Regras:
-1. Dá prioridade à segurança (evitar chuva intensa >3mm/h, vento forte >40km/h, nevoeiro), desde que o tempo extra esteja dentro da tolerância (${tolerancia} min) face à rota mais rápida.
+1. Dá prioridade à segurança (evitar chuva intensa >3mm/h, vento forte >40km/h, nevoeiro e zonas com vários pontos negros ANSR), desde que o tempo extra esteja dentro da tolerância (${tolerancia} min) face à rota mais rápida.
 2. Responde ESTRITAMENTE em JSON válido:
 {
   "rota_escolhida_id": "string",
@@ -237,12 +256,21 @@ Regras:
 
     if (!decisao.rota_escolhida_id) throw new Error('JSON incompleto');
 
-    const climaEscolhida =
-      rotasEnriquecidas.find((r) => r.id === decisao.rota_escolhida_id)?.clima_percurso ||
-      climaRapida;
+    const escolhidaObj = rotasEnriquecidas.find((r) => r.id === decisao.rota_escolhida_id);
+    const climaEscolhida = escolhidaObj?.clima_percurso || climaRapida;
+    const alertasFinal: string[] = Array.isArray(decisao.alertas_ativos)
+      ? [...decisao.alertas_ativos]
+      : [];
+
+    if (escolhidaObj && escolhidaObj.pontos_negros_ansr > 0) {
+      alertasFinal.push(
+        `${escolhidaObj.pontos_negros_ansr} Ponto(s) Negro(s) ANSR (${escolhidaObj.vias_pontos_negros.join(', ')})`
+      );
+    }
 
     return {
       ...(decisao as DecisaoRotaIA),
+      alertas_ativos: alertasFinal,
       clima_rota_escolhida: climaEscolhida,
     };
   } catch {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { LocalPonto, RotaCompleta } from '../services/routingService';
+import { PONTOS_NEGROS_ANSR } from '../data/pontosNegrosPT';
 
 interface MapViewProps {
   origem: LocalPonto | null;
@@ -12,6 +13,7 @@ interface MapViewProps {
   onMapClick?: (lat: number, lng: number) => void;
   layoutTrigger?: any;
   modoClaro?: boolean;
+  mostrarPontosNegros?: boolean;
 }
 
 export const FreeRideView: React.FC<MapViewProps> = ({
@@ -24,11 +26,13 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   onMapClick,
   layoutTrigger,
   modoClaro = false,
+  mostrarPontosNegros = true,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layersRef = useRef<L.Layer[]>([]);
+  const pontosNegrosLayersRef = useRef<L.Layer[]>([]);
   const motoMarkerRef = useRef<L.CircleMarker | null>(null);
   const hasFittedBoundsRef = useRef<string>('');
 
@@ -82,7 +86,45 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     return () => clearTimeout(timer);
   }, [layoutTrigger]);
 
-  // Atualizar marcador em tempo real da mota sem reiniciar a rota
+  // Camada de Pontos Negros ANSR (círculos de perigo vermelhos no mapa)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    pontosNegrosLayersRef.current.forEach((l) => map.removeLayer(l));
+    pontosNegrosLayersRef.current = [];
+
+    if (!mostrarPontosNegros) return;
+
+    PONTOS_NEGROS_ANSR.forEach((pn) => {
+      const zonaCirculo = L.circle([pn.lat, pn.lng], {
+        radius: pn.raioAlertaMetros,
+        color: '#ef4444',
+        weight: 1.5,
+        fillColor: '#ef4444',
+        fillOpacity: 0.16,
+      }).addTo(map);
+
+      const marcadorCentro = L.circleMarker([pn.lat, pn.lng], {
+        radius: 6,
+        fillColor: '#dc2626',
+        color: '#fef08a',
+        weight: 2,
+        fillOpacity: 1,
+      })
+        .bindPopup(
+          `<div style="font-family:sans-serif;min-width:180px;">
+            <strong style="color:#dc2626;">⚠️ PONTO NEGRO ANSR (${pn.via})</strong><br/>
+            <span style="font-size:12px;">${pn.zona}</span><br/>
+            <em style="font-size:11px;color:#334155;">${pn.riscoMotociclistas}</em>
+          </div>`
+        )
+        .addTo(map);
+
+      pontosNegrosLayersRef.current.push(zonaCirculo, marcadorCentro);
+    });
+  }, [mostrarPontosNegros]);
+
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !posicaoMoto) return;

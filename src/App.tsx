@@ -24,6 +24,7 @@ import {
   Wind,
   ChevronRight,
   Layers,
+  ShieldAlert,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -34,6 +35,11 @@ import {
   RotaCompleta,
 } from './services/routingService';
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
+import {
+  calcularDistanciaMetros,
+  PONTOS_NEGROS_ANSR,
+  PontoNegroANSR,
+} from './data/pontosNegrosPT';
 
 const LOCAIS_INICIAIS: LocalPonto[] = [
   {
@@ -51,7 +57,6 @@ const LOCAIS_INICIAIS: LocalPonto[] = [
 ];
 
 export default function App() {
-  // Splash Screen inicial com o logotipo oficial MotoAtlas Solo
   const [mostrarSplash, setMostrarSplash] = useState<boolean>(true);
 
   const [geminiKey, setGeminiKey] = useState<string>(
@@ -68,13 +73,11 @@ export default function App() {
   );
   const [iaAtiva, setIaAtiva] = useState<boolean>(true);
   const [vozAtiva, setVozAtiva] = useState<boolean>(true);
+  const [alertasPontosNegrosAtivos, setAlertasPontosNegrosAtivos] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
   const [mapaClaro, setMapaClaro] = useState<boolean>(false);
 
-  // Estado de Encerramento limpo (Stand-by Mota)
   const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
-
-  // Modo Minimalista Preto Puro (#000000) ao clicar em cima do Turn-by-Turn
   const [modoMinimalistaPreto, setModoMinimalistaPreto] = useState<boolean>(false);
 
   const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
@@ -90,7 +93,6 @@ export default function App() {
 
   const [ecraAtivo, setEcraAtivo] = useState<'home' | 'pesquisa_ab' | 'mapa_rota' | 'definicoes'>('home');
 
-  // Separar ponto de partida da rota vs posição GPS em tempo real para NÃO reiniciar a rota a cada segundo!
   const [origemRota, setOrigemRota] = useState<LocalPonto>({
     nome: 'Avenida do Parque, Rinchoa',
     lat: 38.7845,
@@ -104,6 +106,13 @@ export default function App() {
   const [velocidadeAtualKmh, setVelocidadeAtualKmh] = useState<number>(0);
   const [indicePassoAtivo, setIndicePassoAtivo] = useState<number>(0);
   const watchIdRef = useRef<number | null>(null);
+
+  // Estado do Ponto Negro ANSR próximo em tempo real
+  const [pontoNegroProximo, setPontoNegroProximo] = useState<{
+    ponto: PontoNegroANSR;
+    distanciaMetros: number;
+  } | null>(null);
+  const pontosNegrosAnunciadosRef = useRef<Set<string>>(new Set());
 
   const [queryPesquisa, setQueryPesquisa] = useState('');
   const [sugestoesPesquisa, setSugestoesPesquisa] = useState<LocalPonto[]>([]);
@@ -119,7 +128,6 @@ export default function App() {
   const [emNavegacao, setEmNavegacao] = useState(false);
   const [soMapaExpandido, setSoMapaExpandido] = useState(false);
 
-  // Fechar Splash Screen automaticamente após 1.8s (ou ao tocar no ecrã)
   useEffect(() => {
     const timer = setTimeout(() => setMostrarSplash(false), 1800);
     return () => clearTimeout(timer);
@@ -128,6 +136,56 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('motoatlas_locais_salvos', JSON.stringify(locaisSalvos));
   }, [locaisSalvos]);
+
+  const falarTexto = (texto: string) => {
+    if (!vozAtiva || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(texto);
+      utter.lang = 'pt-PT';
+      utter.rate = 1.02;
+      window.speechSynthesis.speak(utter);
+    } catch {}
+  };
+
+  // Geofencing em tempo real para Pontos Negros ANSR
+  useEffect(() => {
+    if (!alertasPontosNegrosAtivos || !posicaoGpsAtual || appEncerrada) {
+      setPontoNegroProximo(null);
+      return;
+    }
+
+    let maisProximo: { ponto: PontoNegroANSR; distanciaMetros: number } | null = null;
+
+    for (const pn of PONTOS_NEGROS_ANSR) {
+      const dist = calcularDistanciaMetros(
+        posicaoGpsAtual.lat,
+        posicaoGpsAtual.lng,
+        pn.lat,
+        pn.lng
+      );
+      if (dist <= pn.raioAlertaMetros) {
+        if (!maisProximo || dist < maisProximo.distanciaMetros) {
+          maisProximo = { ponto: pn, distanciaMetros: dist };
+        }
+      } else if (dist > pn.raioAlertaMetros + 300) {
+        // Permite novo aviso se voltar a passar mais tarde
+        pontosNegrosAnunciadosRef.current.delete(pn.id);
+      }
+    }
+
+    setPontoNegroProximo(maisProximo);
+
+    if (
+      maisProximo &&
+      !pontosNegrosAnunciadosRef.current.has(maisProximo.ponto.id)
+    ) {
+      pontosNegrosAnunciadosRef.current.add(maisProximo.ponto.id);
+      falarTexto(
+        `Atenção! Zona de ponto negro ANSR na ${maisProximo.ponto.via}, ${maisProximo.ponto.zona}. ${maisProximo.ponto.riscoMotociclistas}.`
+      );
+    }
+  }, [posicaoGpsAtual, alertasPontosNegrosAtivos, appEncerrada, vozAtiva]);
 
   // Monitorização contínua de GPS e Velocidade real SEM reiniciar a rota ativa
   useEffect(() => {
@@ -156,19 +214,6 @@ export default function App() {
     };
   }, [appEncerrada]);
 
-  // Síntese de voz (Português de Portugal)
-  const falarTexto = (texto: string) => {
-    if (!vozAtiva || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(texto);
-      utter.lang = 'pt-PT';
-      utter.rate = 1.02;
-      window.speechSynthesis.speak(utter);
-    } catch {}
-  };
-
-  // Botão ENCERRAR funcional
   const handleEncerrarApp = async () => {
     try {
       if (watchIdRef.current !== null && navigator.geolocation) {
@@ -189,6 +234,7 @@ export default function App() {
       setRotas([]);
       setDecisaoIA(null);
       setVelocidadeAtualKmh(0);
+      setPontoNegroProximo(null);
       setAppEncerrada(true);
     }
   };
@@ -275,7 +321,6 @@ export default function App() {
     setEcraAtivo('mapa_rota');
   };
 
-  // Cálculo de rota APENAS quando muda o destino ou a origem fixa de partida (nunca durante o GPS em andamento!)
   useEffect(() => {
     if (!origemRota || !destino) return;
 
@@ -351,7 +396,7 @@ export default function App() {
               MotoAtlas <span className="text-amber-400">Solo</span>
             </h1>
             <p className="text-xs sm:text-sm font-semibold text-sky-300 tracking-wide uppercase">
-              Cockpit & Copiloto IA
+              Cockpit • Pontos Negros ANSR • Copiloto IA
             </p>
           </div>
           <div className="w-40 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-2">
@@ -363,7 +408,7 @@ export default function App() {
   }
 
   // ============================================================================
-  // ECRÃ DE STAND-BY (QUANDO CLICA EM "ENCERRAR")
+  // ECRÃ DE STAND-BY
   // ============================================================================
   if (appEncerrada) {
     return (
@@ -376,7 +421,7 @@ export default function App() {
         <div className="space-y-1">
           <h1 className="text-2xl font-extrabold text-white">MotoAtlas Solo Encerrado</h1>
           <p className="text-sm text-slate-400">
-            GPS, radares e guia por voz desligados para poupar bateria.
+            GPS, alertas ANSR e guia por voz desligados para poupar bateria.
           </p>
         </div>
         <button
@@ -415,7 +460,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
-                GPS Individual • Cockpit • Radares & Copiloto IA
+                GPS Individual • Pontos Negros ANSR ({PONTOS_NEGROS_ANSR.length} zonas) • Copiloto IA
               </p>
             </div>
           </div>
@@ -553,27 +598,39 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   onClick={() => setIaAtiva(!iaAtiva)}
-                  className={`min-h-[52px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 border-2 transition-all ${
+                  className={`min-h-[52px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 border-2 transition-all ${
                     iaAtiva
                       ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
                   }`}
                 >
-                  <span>✨ IA {iaAtiva ? 'Ativa ✓' : 'Off'}</span>
+                  <span>✨ IA {iaAtiva ? 'On' : 'Off'}</span>
+                </button>
+
+                <button
+                  onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
+                  className={`min-h-[52px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 border-2 transition-all ${
+                    alertasPontosNegrosAtivos
+                      ? 'bg-rose-500/20 border-rose-500 text-rose-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>ANSR {alertasPontosNegrosAtivos ? 'On' : 'Off'}</span>
                 </button>
 
                 <button
                   onClick={() => setVozAtiva(!vozAtiva)}
-                  className={`min-h-[52px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 border-2 transition-all ${
+                  className={`min-h-[52px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 border-2 transition-all ${
                     vozAtiva
                       ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
                   }`}
                 >
-                  {vozAtiva ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                  {vozAtiva ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
                   <span>Voz {vozAtiva ? 'On' : 'Off'}</span>
                 </button>
               </div>
@@ -591,8 +648,8 @@ export default function App() {
                 </label>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Carrega um ficheiro <strong className="text-slate-200">.gpx</strong> para navegar
-                Turn-by-Turn com Cockpit, fundo preto OLED e meteorologia.
+                Base ANSR ativa com <strong className="text-rose-300">{PONTOS_NEGROS_ANSR.length} zonas críticas</strong>{' '}
+                em Portugal. Alerta automático por voz e ecrã ao aproximares-te.
               </p>
             </div>
           </div>
@@ -751,13 +808,13 @@ export default function App() {
             />
             <p className="text-xs text-slate-400">
               Guardada apenas localmente no dispositivo. Sem chave, a app usa a análise
-              meteorológica automática via Open-Meteo.
+              meteorológica Open-Meteo e os Pontos Negros ANSR.
             </p>
           </div>
 
           <div className="space-y-1.5">
             <label className="text-sm font-bold text-slate-200">
-              Desvio máximo aceitável para evitar chuva/vento: {toleranciaDesvioMin} min
+              Desvio máximo aceitável para evitar chuva/pontos negros: {toleranciaDesvioMin} min
             </label>
             <input
               type="range"
@@ -811,11 +868,15 @@ export default function App() {
     const msgManobra = passoAtual
       ? `Em ${passoAtual.distanciaMetros} metros, ${passoAtual.instrucao} na ${passoAtual.rua}.`
       : '';
+    const msgPn =
+      rotaSelecionada && rotaSelecionada.pontosNegrosRota.length > 0
+        ? `Atenção a ${rotaSelecionada.pontosNegrosRota.length} pontos negros ANSR no percurso.`
+        : '';
     const msgClima = climaAtual
       ? `Temperatura ${climaAtual.temperaturaC} graus, vento ${climaAtual.ventoKmh} quilómetros por hora.`
       : '';
     const msgIA = decisaoIA?.justificacao || '';
-    falarTexto(`${msgManobra} ${msgClima} ${msgIA}`);
+    falarTexto(`${msgManobra} ${msgPn} ${msgClima} ${msgIA}`);
   };
 
   const avancarProximoPasso = () => {
@@ -873,6 +934,23 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {/* Banner de Ponto Negro ANSR no Ecrã Preto Minimalista */}
+        {pontoNegroProximo && (
+          <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
+            <div className="flex items-center gap-3 min-w-0">
+              <ShieldAlert className="w-7 h-7 text-rose-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-black uppercase text-rose-300">
+                  ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • A {pontoNegroProximo.distanciaMetros} m
+                </div>
+                <div className="text-xs text-white truncate">
+                  {pontoNegroProximo.ponto.zona} — {pontoNegroProximo.ponto.riscoMotociclistas}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10 my-auto">
           <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-zinc-950 border-2 border-sky-500/70 flex items-center justify-center shrink-0">
@@ -961,9 +1039,23 @@ export default function App() {
             </button>
           </div>
 
+          {/* ALERTA DE PONTO NEGRO ANSR EM TEMPO REAL NO COCKPIT */}
+          {pontoNegroProximo && (
+            <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2.5 flex items-center gap-2.5 animate-pulse shrink-0">
+              <ShieldAlert className="w-6 h-6 text-rose-400 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-black uppercase text-rose-300 truncate">
+                  ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • {pontoNegroProximo.distanciaMetros} m
+                </div>
+                <div className="text-[11px] font-medium text-white truncate">
+                  {pontoNegroProximo.ponto.riscoMotociclistas}
+                </div>
+              </div>
+            </div>
+          )}
+
           {emNavegacao && rotaSelecionada ? (
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
-              {/* Bloco 1: Cartão Turn-by-Turn CLICÁVEL para modo Minimalista Preto Puro */}
               <div
                 onClick={() => setModoMinimalistaPreto(true)}
                 title="Toca para abrir o modo minimalista sobre fundo preto"
@@ -1006,7 +1098,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Bloco 2: Velocímetro GPS + Sinal Limite de Via */}
               <div className="grid grid-cols-2 gap-2">
                 <div
                   className={`rounded-2xl p-2 border-2 flex flex-col items-center justify-center ${
@@ -1042,7 +1133,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Bloco 3: Meteorologia, Alertas de Piso & Botão "Ouvir" */}
               <div className="bg-slate-800/90 border border-amber-500/50 rounded-2xl p-2 flex items-center justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 text-xs font-extrabold text-white">
@@ -1054,9 +1144,9 @@ export default function App() {
                       <Wind className="w-3.5 h-3.5" />
                       {climaAtual ? `${climaAtual.ventoKmh} km/h` : '--'}
                     </span>
-                    <span className="flex items-center gap-1 text-amber-400">
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                      Via
+                    <span className="flex items-center gap-1 text-rose-300">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      {rotaSelecionada.pontosNegrosRota.length} ANSR
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-200 truncate">
@@ -1073,7 +1163,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Bloco 4: Destino, ETA & Próximo Passo / Terminar Rota (sem Google Maps) */}
               <div className="bg-slate-950/95 border border-slate-800 rounded-2xl p-2 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -1137,7 +1226,7 @@ export default function App() {
               <MapPin className="w-8 h-8 text-amber-400" />
               <div className="text-sm font-extrabold text-white">
                 {carregandoRotas
-                  ? 'A calcular alternativas e clima...'
+                  ? 'A calcular alternativas, pontos negros ANSR e clima...'
                   : 'Toca em qualquer ponto do mapa para marcar o destino'}
               </div>
             </div>
@@ -1156,6 +1245,7 @@ export default function App() {
           onSelectRota={(id) => setRotaManualId(id)}
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
           modoClaro={mapaClaro}
+          mostrarPontosNegros={alertasPontosNegrosAtivos}
           onMapClick={(lat, lng) => {
             if (marcarNoMapaAtivo || !destino) {
               iniciarTrajetoParaDestino({
@@ -1169,6 +1259,18 @@ export default function App() {
 
         {/* Botões Flutuantes no Mapa */}
         <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+          <button
+            onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
+            title="Mostrar/Ocultar Pontos Negros ANSR"
+            className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
+              alertasPontosNegrosAtivos
+                ? 'border-rose-500 text-rose-400'
+                : 'border-slate-600 text-slate-400'
+            }`}
+          >
+            <ShieldAlert className="w-5 h-5" />
+          </button>
+
           <button
             onClick={() => setMapaClaro(!mapaClaro)}
             title="Alternar Mapa Dia / Noite"

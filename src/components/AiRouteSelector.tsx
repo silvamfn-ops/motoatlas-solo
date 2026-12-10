@@ -30,6 +30,8 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
     { id: 'nacionais', label: 'Alternativa', icon: '🛣️' },
   ];
 
+  const qtdPontosNegros = rotaSelecionada?.pontosNegrosRota?.length || 0;
+
   return (
     <div className="bg-slate-900/98 backdrop-blur-md text-white p-3 space-y-2.5 h-full flex flex-col justify-between overflow-y-auto">
       <div className="grid grid-cols-2 gap-2">
@@ -57,7 +59,7 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
           {carregandoIA ? (
             <div className="flex items-center gap-2 text-xs font-bold text-amber-300 animate-pulse py-1">
               <span>✨</span>
-              <span>A analisar trânsito, piso e meteorologia...</span>
+              <span>A analisar trânsito, pontos negros ANSR e clima...</span>
             </div>
           ) : decisaoIA ? (
             <>
@@ -92,7 +94,11 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
                   {decisaoIA.alertas_ativos.map((alerta, idx) => (
                     <span
                       key={idx}
-                      className="text-[11px] font-bold bg-amber-500/20 text-amber-200 px-2 py-0.5 rounded-md border border-amber-500/40"
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                        alerta.toLowerCase().includes('ponto')
+                          ? 'bg-rose-500/25 text-rose-200 border-rose-500/50'
+                          : 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                      }`}
                     >
                       ⚠️ {alerta}
                     </span>
@@ -106,16 +112,24 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
 
       {rotaSelecionada && (
         <div className="space-y-2.5 pt-1 border-t border-slate-800">
-          <div>
-            <div className="text-xl font-extrabold text-white flex items-baseline gap-2">
-              <span>{rotaSelecionada.tempoEstimadoMin} min</span>
-              <span className="text-sm font-semibold text-slate-300">
-                ({rotaSelecionada.distanciaKm} km)
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xl font-extrabold text-white flex items-baseline gap-2">
+                <span>{rotaSelecionada.tempoEstimadoMin} min</span>
+                <span className="text-sm font-semibold text-slate-300">
+                  ({rotaSelecionada.distanciaKm} km)
+                </span>
+              </div>
+              <div className="text-xs font-medium text-slate-300 truncate">
+                {rotaSelecionada.resumo}
+              </div>
+            </div>
+
+            {qtdPontosNegros > 0 && (
+              <span className="shrink-0 bg-rose-600/30 border border-rose-500 text-rose-200 text-[11px] font-extrabold px-2.5 py-1 rounded-xl">
+                ⚠️ {qtdPontosNegros} P. Negro{qtdPontosNegros > 1 ? 's' : ''}
               </span>
-            </div>
-            <div className="text-xs font-medium text-slate-300 truncate">
-              {rotaSelecionada.resumo}
-            </div>
+            )}
           </div>
 
           <div className="grid grid-cols-12 gap-2">

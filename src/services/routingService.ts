@@ -1,4 +1,5 @@
 import { extrairPontosAmostragem, RotaCandidata } from './aiRouteService';
+import { detetarPontosNegrosNaRota, PontoNegroANSR } from '../data/pontosNegrosPT';
 
 export interface LocalPonto {
   nome: string;
@@ -21,6 +22,7 @@ export interface RotaCompleta extends RotaCandidata {
   coordenadas: Array<[number, number]>;
   tipoVia: 'rapida' | 'sem_portagens' | 'nacionais';
   passos: PassoNavegacao[];
+  pontosNegrosRota: PontoNegroANSR[];
 }
 
 export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
@@ -115,6 +117,8 @@ export async function calcularRotasAlternativas(
     ).slice(0, 3);
 
     const resumoVias = vias.length > 0 ? `Via ${vias.join(', ')}` : labelPrefix;
+    const pontosNegrosRota = detetarPontosNegrosNaRota(coordsLatLng);
+    const viasPontosNegros = Array.from(new Set(pontosNegrosRota.map((p) => p.via)));
 
     return {
       id,
@@ -127,6 +131,9 @@ export async function calcularRotasAlternativas(
       coordenadas: coordsLatLng,
       tipoVia,
       passos,
+      pontosNegrosRota,
+      pontosNegrosCount: pontosNegrosRota.length,
+      pontosNegrosVias: viasPontosNegros,
       pontosAmostragem: extrairPontosAmostragem(coordsObj, tempoEstimadoMin, horaPartida),
     };
   };
