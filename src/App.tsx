@@ -1152,7 +1152,7 @@ export default function App() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm font-extrabold text-amber-300">
-                Emblema da Mota (Splash Screen & Cockpit):
+                Emblema da Mota (pasta public/logos/):
               </label>
               <button
                 type="button"
@@ -1168,7 +1168,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
               {MARCAS_MOTA.map((marca) => {
                 const selecionada = marcaMotaId === marca.id;
                 return (
@@ -1176,16 +1176,13 @@ export default function App() {
                     key={marca.id}
                     type="button"
                     onClick={() => setMarcaMotaId(marca.id)}
-                    className={`p-2.5 rounded-xl border-2 text-left flex items-center gap-2 transition-all ${
+                    className={`p-2 rounded-xl border-2 text-left flex items-center gap-2.5 transition-all ${
                       selecionada
                         ? 'bg-slate-800 border-amber-400 shadow-md'
                         : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
                     }`}
                   >
-                    <span
-                      className="w-3.5 h-3.5 rounded-full shrink-0"
-                      style={{ backgroundColor: marca.corPrimaria }}
-                    />
+                    <MotoBrandLogo marcaId={marca.id} size="sm" />
                     <span className="text-xs font-extrabold text-white truncate">
                       {marca.nome}
                     </span>
@@ -1193,6 +1190,9 @@ export default function App() {
                 );
               })}
             </div>
+            <p className="text-[11px] text-slate-400">
+              Podes substituir qualquer imagem na pasta <code className="text-amber-300">public/logos/</code> antes de fazer upload para o GitHub.
+            </p>
           </div>
 
           <div className="space-y-1.5 pt-2 border-t border-slate-800">

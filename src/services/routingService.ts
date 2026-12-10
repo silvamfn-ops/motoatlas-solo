@@ -206,7 +206,6 @@ export async function calcularRotasAlternativas(
 
     const stepsRaw = (route.legs || []).flatMap((leg: any) => leg.steps || []);
 
-    // Passagem prévia para herdar o número da saída da rotunda quando o OSRM separa 'roundabout' e 'exit roundabout'
     const passos: PassoNavegacao[] = stepsRaw.map((s: any, idx: number) => {
       const mType = s.maneuver?.type || 'straight';
       const mMod = s.maneuver?.modifier;

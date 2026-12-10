@@ -28,13 +28,12 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
   }
 
   if (isManobraRotunda(tipoManobra, modificador)) {
-    // Calcular ângulo visual da seta de saída conforme o número da saída (sentido anti-horário em Portugal)
     const exitNum = typeof saidaRotunda === 'number' && saidaRotunda > 0 ? saidaRotunda : 2;
-    let rotationDeg = 0; // 2.ª saída = em frente (0 deg)
-    if (exitNum === 1) rotationDeg = 90; // 1.ª saída = direita
-    else if (exitNum === 2) rotationDeg = 0; // 2.ª saída = frente
-    else if (exitNum === 3) rotationDeg = -90; // 3.ª saída = esquerda
-    else if (exitNum >= 4) rotationDeg = 180; // 4.ª+ saída = inversão
+    let rotationDeg = 0;
+    if (exitNum === 1) rotationDeg = 90;
+    else if (exitNum === 2) rotationDeg = 0;
+    else if (exitNum === 3) rotationDeg = -90;
+    else if (exitNum >= 4) rotationDeg = 180;
 
     return (
       <div className="relative flex items-center justify-center w-full h-full">
@@ -44,14 +43,12 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
         >
-          {/* Haste de entrada inferior */}
           <path
             d="M32 60 V46"
             stroke="currentColor"
             strokeWidth="5"
             strokeLinecap="round"
           />
-          {/* Anel circular da rotunda */}
           <circle
             cx="32"
             cy="32"
@@ -60,7 +57,6 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
             strokeWidth="4.5"
             strokeOpacity="0.85"
           />
-          {/* Seta direcional de saída */}
           <g transform={`rotate(${rotationDeg} 32 32)`}>
             <path
               d="M32 18 V5"
@@ -78,7 +74,6 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
           </g>
         </svg>
 
-        {/* Número da saída no centro da rotunda */}
         <span className="absolute inset-0 flex items-center justify-center text-[13px] sm:text-base font-black text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] pointer-events-none">
           {typeof saidaRotunda === 'number' && saidaRotunda > 0 ? saidaRotunda : 'O'}
         </span>
