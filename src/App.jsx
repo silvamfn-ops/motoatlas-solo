@@ -42,6 +42,8 @@ function MotoAtlasSoloLogo({ size = 34 }) {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
+
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -66,6 +68,13 @@ export default function App() {
   const [isAppClosed, setIsAppClosed] = useState(false);
 
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowSplash(false);
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('ma_solo_speed_margin', String(speedMarginKmh));
@@ -246,6 +255,40 @@ export default function App() {
     }
   }
 
+  // Splash Screen de Arranque (tocar em qualquer lado para avançar logo)
+  if (showSplash) {
+    return (
+      <div
+        onClick={() => setShowSplash(false)}
+        className="app-dvh-screen flex flex-col items-center justify-center p-6 text-center select-none cursor-pointer"
+        style={{
+          background: 'radial-gradient(circle at center, #15314d 0%, #09121d 75%)',
+        }}
+      >
+        <div className="flex flex-col items-center gap-4 animate-pulse">
+          <div
+            className="p-3 rounded-3xl shadow-2xl"
+            style={{
+              background: 'rgba(9, 18, 29, 0.7)',
+              border: '2px solid rgba(214, 186, 130, 0.55)',
+            }}
+          >
+            <MotoAtlasSoloLogo size={72} />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-2xl font-black tracking-tight text-white m-0">
+              MotoAtlas <span style={{ color: '#f3dfae' }}>Solo</span>
+            </h1>
+            <p className="text-xs font-semibold tracking-wider uppercase text-sky-300 m-0">
+              GPS Individual · GPX · Radares & Copiloto IA
+            </p>
+          </div>
+          <span className="df2-version-badge mt-2">v{APP_VERSION}</span>
+        </div>
+      </div>
+    );
+  }
+
   // Ecrã de suspensão / aplicação encerrada (poupando ecrã OLED no suporte da mota)
   if (isAppClosed) {
     return (
@@ -259,7 +302,11 @@ export default function App() {
         </div>
         <button
           type="button"
-          onClick={() => setIsAppClosed(false)}
+          onClick={() => {
+            setIsAppClosed(false);
+            setShowSplash(true);
+            setTimeout(() => setShowSplash(false), 1200);
+          }}
           className="px-6 py-3.5 rounded-2xl text-sm font-black bg-emerald-500 text-slate-950 shadow-lg active:scale-95 transition"
         >
           Reabrir MotoAtlas Solo
