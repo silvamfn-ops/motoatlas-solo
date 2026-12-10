@@ -1,759 +1,801 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  loadGpxArchive,
-  saveGpxToArchive,
-  deleteGpxFromArchive,
-  loadSavedPlaces,
-  deleteSavedPlace,
-  saveStageNavRoute,
-  loadStageNavRoute,
-} from './utils/offlineStore';
-import { parseGpxFileContent } from './utils/gpxManager';
+  Navigation,
+  Settings,
+  LocateFixed,
+  Search,
+  X,
+  Plus,
+  MapPin,
+  Upload,
+  Volume2,
+  VolumeX,
+  ArrowLeft,
+  Compass,
+  Power,
+  Maximize2,
+  Minimize2,
+  CornerUpLeft,
+  ArrowUp,
+  Flag,
+} from 'lucide-react';
+import { FreeRideView } from './components/FreeRideView';
+import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
 import {
-  buildTurnByTurnRouteFromWaypoints,
-  fetchSpeedCamerasAlongRoute,
-} from './utils/turnByTurnEngine';
-import CockpitNavView from './components/CockpitNavView';
-import FreeRideModal from './components/FreeRideModal';
-import SplashScreen from './components/SplashScreen';
-import {
-  getSavedGeminiKey,
-  saveGeminiKey,
-  clearGeminiKey,
-  fetchLocalWeatherTelemetry,
-  fetchRoadSurfaceAndWorks,
-  buildSmartRoadAdvisory,
-} from './utils/aiRoadCopilot';
-import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
+  calcularRotasAlternativas,
+  LocalPonto,
+  pesquisarLocal,
+  RotaCompleta,
+} from './services/routingService';
+import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
 
-const APP_VERSION = '1.2.0';
-
-function MotoAtlasSoloLogo({ size = 34 }) {
-  return (
-    <img
-      src="./icon-192.png"
-      alt="MotoAtlas Solo"
-      width={size}
-      height={size}
-      style={{ width: size, height: size }}
-      className="block rounded-xl object-cover border border-amber-300/35 shadow-sm select-none"
-    />
-  );
-}
+const LOCAIS_INICIAIS: LocalPonto[] = [
+  {
+    nome: 'Avenida do Parque',
+    subtitulo: 'Avenida do Parque, Rinchoa',
+    lat: 38.7845,
+    lng: -9.3358,
+  },
+  {
+    nome: 'Largo do Carmo',
+    subtitulo: 'Largo do Carmo, Sacavém',
+    lat: 38.7912,
+    lng: -9.1065,
+  },
+];
 
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true);
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
+  const [geminiKey, setGeminiKey] = useState<string>(
+    () =>
+      localStorage.getItem('gemini_api_key') ||
+      import.meta.env.VITE_GEMINI_API_KEY ||
+      ''
   );
-
-  const [gpxArchive, setGpxArchive] = useState(() => loadGpxArchive());
-  const [savedPlaces, setSavedPlaces] = useState(() => loadSavedPlaces());
-  const [quickProfile, setQuickProfile] = useState('fastest');
-
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [speedMarginKmh, setSpeedMarginKmh] = useState(() =>
-    Number(localStorage.getItem('ma_solo_speed_margin') || 3)
+  const [toleranciaDesvioMin, setToleranciaDesvioMin] = useState<number>(() =>
+    Number(localStorage.getItem('ia_tolerancia_min') || 20)
   );
+  const [excessoVelocidade, setExcessoVelocidade] = useState<number>(() =>
+    Number(localStorage.getItem('excesso_velocidade_kmh') || 10)
+  );
+  const [iaAtiva, setIaAtiva] = useState<boolean>(true);
+  const [vozAtiva, setVozAtiva] = useState<boolean>(true);
+  const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
 
-  const [startingId, setStartingId] = useState(null);
-  const [prefetchProgress, setPrefetchProgress] = useState({});
-  const [activeNavStage, setActiveNavStage] = useState(null);
-  const [activeNavRoute, setActiveNavRoute] = useState(null);
+  const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
+    try {
+      const saved = localStorage.getItem('motoatlas_locais_salvos');
+      return saved ? JSON.parse(saved) : LOCAIS_INICIAIS;
+    } catch {
+      return LOCAIS_INICIAIS;
+    }
+  });
+  const [novoLocalQuery, setNovoLocalQuery] = useState('');
+  const [adicionandoLocal, setAdicionandoLocal] = useState(false);
 
-  const [freeRideModalMode, setFreeRideModalMode] = useState(null);
-  const [showAiConfig, setShowAiConfig] = useState(false);
-  const [geminiKeyInput, setGeminiKeyInput] = useState(() => getSavedGeminiKey());
-  const [isAppClosed, setIsAppClosed] = useState(false);
+  const [ecraAtivo, setEcraAtivo] = useState<'home' | 'pesquisa_ab' | 'mapa_rota' | 'definicoes'>('home');
+  const [origem, setOrigem] = useState<LocalPonto | null>({
+    nome: 'Avenida do Parque, Rinchoa',
+    lat: 38.7845,
+    lng: -9.3358,
+  });
+  const [destino, setDestino] = useState<LocalPonto | null>(null);
 
-  const [startupBriefing, setStartupBriefing] = useState(null);
-  const [startupBriefingLoading, setStartupBriefingLoading] = useState(false);
-  const startupScanRanRef = useRef(false);
+  const [queryPesquisa, setQueryPesquisa] = useState('');
+  const [sugestoesPesquisa, setSugestoesPesquisa] = useState<LocalPonto[]>([]);
+  const [aPesquisar, setAPesquisar] = useState(false);
+  const [marcarNoMapaAtivo, setMarcarNoMapaAtivo] = useState(false);
 
-  const fileInputRef = useRef(null);
+  const [rotas, setRotas] = useState<RotaCompleta[]>([]);
+  const [modoAtivo, setModoAtivo] = useState<ModoNavegacao>('ia');
+  const [rotaManualId, setRotaManualId] = useState<string | null>(null);
+  const [decisaoIA, setDecisaoIA] = useState<DecisaoRotaIA | null>(null);
+  const [carregandoRotas, setCarregandoRotas] = useState(false);
+  const [carregandoIA, setCarregandoIA] = useState(false);
+  const [emNavegacao, setEmNavegacao] = useState(false);
+  const [soMapaExpandido, setSoMapaExpandido] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowSplash(false);
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, []);
+    localStorage.setItem('motoatlas_locais_salvos', JSON.stringify(locaisSalvos));
+  }, [locaisSalvos]);
 
-  useEffect(() => {
-    localStorage.setItem('ma_solo_speed_margin', String(speedMarginKmh));
-  }, [speedMarginKmh]);
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
-
-  async function runStartupWeatherAnalysis() {
-    if (!navigator.onLine || !navigator.geolocation || startupBriefingLoading) return;
-    setStartupBriefingLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const lat = pos.coords.latitude;
-          const lon = pos.coords.longitude;
-          const [weather, roadInfo] = await Promise.all([
-            fetchLocalWeatherTelemetry(lat, lon),
-            fetchRoadSurfaceAndWorks(lat, lon).catch(() => ({ hasWorks: false, roadWarnings: [] })),
-          ]);
-          const advisory = await buildSmartRoadAdvisory({
-            weather,
-            roadInfo,
-            currentSpeedKmh: 0,
-            apiKey: getSavedGeminiKey(),
-          });
-          setStartupBriefing({ weather, roadInfo, advisory });
-        } catch {
-          // Falha silenciosa se rede móvel estiver instável
-        } finally {
-          setStartupBriefingLoading(false);
+  const alternarModoMotaLandscape = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        setEcraInteiro(true);
+        const orientation = (screen as any).orientation;
+        if (orientation && orientation.lock) {
+          await orientation.lock('landscape').catch(() => {});
         }
+      } else {
+        await document.exitFullscreen();
+        setEcraInteiro(false);
+      }
+    } catch {
+      setEcraInteiro(Boolean(document.fullscreenElement));
+    }
+  };
+
+  const atualizarGPS = (silencioso = false) => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setOrigem({
+          nome: 'Posição GPS Atual',
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
       },
       () => {
-        setStartupBriefingLoading(false);
+        if (!silencioso) {
+          alert('Não foi possível obter o sinal GPS. Verifica as permissões do navegador.');
+        }
       },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 6000 }
     );
-  }
+  };
 
   useEffect(() => {
-    if (!isOnline || startupScanRanRef.current) return;
-    startupScanRanRef.current = true;
-    runStartupWeatherAnalysis();
-  }, [isOnline]);
+    atualizarGPS(true);
+  }, []);
 
-  function handleSpeakStartupBriefing() {
-    const text = startupBriefing?.advisory?.summaryText;
-    if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'pt-PT';
-    utter.rate = 1.02;
-    window.speechSynthesis.speak(utter);
-  }
+  const handleExecutarPesquisa = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!queryPesquisa.trim()) return;
+    setAPesquisar(true);
+    const res = await pesquisarLocal(queryPesquisa);
+    setSugestoesPesquisa(res);
+    setAPesquisar(false);
+  };
 
-  function handleExitApp() {
-    if (!confirm('Encerrar o MotoAtlas Solo?')) return;
-    try {
-      window.close();
-    } catch {
-      // Ignora restrições do Safari/iOS
+  const handleAdicionarLocalPredefinido = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!novoLocalQuery.trim()) return;
+    setAdicionandoLocal(true);
+    const res = await pesquisarLocal(novoLocalQuery);
+    setAdicionandoLocal(false);
+    if (res.length > 0) {
+      setLocaisSalvos((prev) => [res[0], ...prev]);
+      setNovoLocalQuery('');
+    } else {
+      alert('Local não encontrado. Tenta incluir a localidade (ex: Sintra, Lisboa).');
     }
-    setIsAppClosed(true);
-  }
+  };
 
-  async function handleGpxFileChange(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsedGpx = parseGpxFileContent(text, file.name);
-      const updated = saveGpxToArchive(parsedGpx);
-      setGpxArchive(updated);
-    } catch (err) {
-      alert('Erro ao importar GPX: ' + err.message);
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  }
+  const iniciarTrajetoParaDestino = (dest: LocalPonto) => {
+    setDestino(dest);
+    setMarcarNoMapaAtivo(false);
+    setSoMapaExpandido(false);
+    setEcraAtivo('mapa_rota');
+  };
 
-  function handleNavigateToSavedPlace(place) {
-    if (!navigator.geolocation) {
-      alert('GPS não disponível neste dispositivo.');
-      return;
-    }
-    setStartingId(place.id);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const syntheticStage = {
-            id: `place-nav-${place.id}`,
-            day_number: place.icon,
-            title: place.label,
-            origin_name: 'Posição Atual',
-            destination_name: place.name,
-            routeProfile: quickProfile,
-            isFreeRide: true,
-            freeRideDestination: place,
-          };
+  useEffect(() => {
+    if (!origem || !destino) return;
 
-          const waypoints = [
-            {
-              id: 'origin-gps',
-              name: 'A minha localização',
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
-              is_via_point: false,
-            },
-            {
-              id: place.id,
-              name: place.label,
-              latitude: place.lat,
-              longitude: place.lon,
-              is_via_point: false,
-            },
-          ];
+    let cancelado = false;
+    setCarregandoRotas(true);
+    setCarregandoIA(true);
+    setRotaManualId(null);
+    setEmNavegacao(false);
+    setModoAtivo(iaAtiva ? 'ia' : 'rapida');
 
-          const rawRoute = await buildTurnByTurnRouteFromWaypoints(
-            waypoints,
-            syntheticStage,
-            quickProfile
-          );
-          const speedCameras = await fetchSpeedCamerasAlongRoute(rawRoute.polyline || []);
-          const routeObj = { ...rawRoute, speedCameras };
+    calcularRotasAlternativas(origem, destino)
+      .then(async (rotasCalculadas) => {
+        if (cancelado) return;
+        setRotas(rotasCalculadas);
+        setCarregandoRotas(false);
 
-          setActiveNavStage(syntheticStage);
-          setActiveNavRoute(routeObj);
-        } catch (err) {
-          alert('Erro ao calcular rota: ' + err.message);
-        } finally {
-          setStartingId(null);
+        if (rotasCalculadas.length > 0) {
+          const decisao = await avaliarRotasComIA(geminiKey, rotasCalculadas, {
+            veiculo: 'mota',
+            toleranciaDesvioMinutos: toleranciaDesvioMin,
+          });
+          if (!cancelado) {
+            setDecisaoIA(decisao);
+          }
         }
-      },
-      (err) => {
-        setStartingId(null);
-        alert('Não foi possível obter a posição GPS atual: ' + err.message);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }
-
-  async function handlePrefetchGpxOffline(gpxItem) {
-    if (!isOnline) {
-      alert('Precisas de ligação à internet para descarregar o mapa e radares offline.');
-      return;
-    }
-    if (!gpxItem.waypoints || gpxItem.waypoints.length < 2) return;
-    setPrefetchProgress((prev) => ({ ...prev, [gpxItem.id]: 5 }));
-    try {
-      const stageStub = {
-        id: gpxItem.id,
-        day_number: 'GPX',
-        title: gpxItem.title,
-      };
-      const routeObj = await buildTurnByTurnRouteFromWaypoints(gpxItem.waypoints, stageStub, 'fastest');
-      const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
-      const enrichedRouteObj = { ...routeObj, speedCameras };
-      saveStageNavRoute(gpxItem.id, enrichedRouteObj);
-      setPrefetchProgress((prev) => ({ ...prev, [gpxItem.id]: 20 }));
-
-      await prefetchCorridorTiles(routeObj.polyline || [], (pct) => {
-        const mapped = 20 + Math.round(pct * 0.8);
-        setPrefetchProgress((prev) => ({ ...prev, [gpxItem.id]: mapped }));
+      })
+      .finally(() => {
+        if (!cancelado) {
+          setCarregandoRotas(false);
+          setCarregandoIA(false);
+        }
       });
 
-      setPrefetchProgress((prev) => ({ ...prev, [gpxItem.id]: 100 }));
-      setTimeout(() => {
-        setPrefetchProgress((prev) => {
-          const next = { ...prev };
-          delete next[gpxItem.id];
-          return next;
-        });
-      }, 2200);
-    } catch (err) {
-      setPrefetchProgress((prev) => {
-        const next = { ...prev };
-        delete next[gpxItem.id];
-        return next;
-      });
-      alert('Erro ao preparar rota GPX offline: ' + err.message);
-    }
-  }
-
-  async function handleStartGpxRoute(gpxItem) {
-    setStartingId(gpxItem.id);
-    const stageStub = {
-      id: gpxItem.id,
-      day_number: 'GPX',
-      title: gpxItem.title,
-      origin_name: 'Início GPX',
-      destination_name: gpxItem.title,
+    return () => {
+      cancelado = true;
     };
+  }, [origem, destino, geminiKey, toleranciaDesvioMin, iaAtiva]);
 
-    try {
-      let routeObj = null;
-      if (isOnline) {
-        routeObj = await buildTurnByTurnRouteFromWaypoints(gpxItem.waypoints, stageStub, 'fastest');
-        const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
-        routeObj = { ...routeObj, speedCameras };
-        saveStageNavRoute(gpxItem.id, routeObj);
-        prefetchCorridorTiles(routeObj.polyline || []).catch(() => {});
-      } else {
-        routeObj = loadStageNavRoute(gpxItem.id);
-        if (!routeObj) {
-          throw new Error(
-            'Sem ligação à internet e este GPX ainda não foi guardado para uso offline.'
-          );
-        }
-      }
-
-      setActiveNavStage(stageStub);
-      setActiveNavRoute(routeObj);
-    } catch (err) {
-      alert('Erro ao iniciar navegação GPX: ' + err.message);
-    } finally {
-      setStartingId(null);
+  const rotaSelecionada = useMemo(() => {
+    if (rotas.length === 0) return undefined;
+    if (rotaManualId) {
+      return rotas.find((r) => r.id === rotaManualId) || rotas[0];
     }
-  }
+    if (modoAtivo === 'ia' && decisaoIA) {
+      return rotas.find((r) => r.id === decisaoIA.rota_escolhida_id) || rotas[0];
+    }
+    if (modoAtivo === 'sem_portagens') {
+      return rotas.find((r) => !r.temPortagens) || rotas[0];
+    }
+    if (modoAtivo === 'nacionais' && rotas.length > 1) {
+      return rotas[1];
+    }
+    return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
+  }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
 
-  if (showSplash) {
-    return <SplashScreen onDismiss={() => setShowSplash(false)} />;
-  }
+  const abrirNoGoogleMaps = () => {
+    if (!origem || !destino) return;
+    const avoidParam = rotaSelecionada && !rotaSelecionada.temPortagens ? '&avoid=tolls' : '';
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${origem.lat},${origem.lng}&destination=${destino.lat},${destino.lng}&travelmode=driving${avoidParam}`;
+    window.open(url, '_blank');
+  };
 
-  if (isAppClosed) {
+  if (ecraAtivo === 'home') {
     return (
-      <div className="app-dvh-screen flex flex-col items-center justify-center p-6 text-center bg-black text-slate-300 space-y-5">
-        <MotoAtlasSoloLogo size={72} />
-        <div className="space-y-1">
-          <h1 className="text-lg font-extrabold text-white m-0">MotoAtlas Solo Encerrado</h1>
-          <p className="text-xs text-slate-400 max-w-sm m-0">
-            A navegação e o GPS foram suspensos. Podes deslizar para cima no iPhone para sair ou voltar a abrir abaixo.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setIsAppClosed(false);
-            setShowSplash(true);
-            setTimeout(() => setShowSplash(false), 1400);
-          }}
-          className="px-6 py-3.5 rounded-2xl text-sm font-black bg-emerald-400 text-slate-950 shadow-lg active:scale-95 transition"
-        >
-          Reabrir MotoAtlas Solo
-        </button>
+      <div className="min-h-screen w-screen bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-y-auto">
+        <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center">
+              <Compass className="w-6 h-6 text-sky-400" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+                  MotoAtlas Solo
+                </h1>
+                <span className="text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
+                  ● Online
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 hidden sm:block">
+                GPS Individual • GPX • Radares & Copiloto IA
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={alternarModoMotaLandscape}
+              className="h-12 px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-xs sm:text-sm flex items-center gap-1.5"
+              title="Travar em Ecrã Inteiro Horizontal"
+            >
+              {ecraInteiro ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              <span>{ecraInteiro ? 'Sair Fullscreen' : 'Ecrã Mota'}</span>
+            </button>
+
+            <button
+              onClick={() => setEcraAtivo('definicoes')}
+              className="h-12 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-sm flex items-center gap-1.5"
+            >
+              <Settings className="w-5 h-5 text-amber-400" />
+              <span className="hidden sm:inline">Config IA</span>
+            </button>
+
+            <button
+              onClick={() => window.location.reload()}
+              className="h-12 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm flex items-center gap-1.5 shadow-lg"
+            >
+              <Power className="w-4 h-4" />
+              <span>Encerrar</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="grid grid-cols-1 md:grid-cols-12 gap-4 my-auto py-2">
+          <div className="md:col-span-7 space-y-4">
+            <div className="bg-gradient-to-r from-sky-700 to-blue-600 rounded-2xl p-4 shadow-xl border border-sky-400/40 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
+                  <Navigation className="w-6 h-6 text-amber-300 shrink-0" />
+                  <span>Ir de Ponto A → B</span>
+                </div>
+                <div className="text-xs sm:text-sm text-sky-100 font-medium mt-0.5 truncate">
+                  IA Inteligente, Autoestrada, Sem Portagens ou Nacionais
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  setSugestoesPesquisa([]);
+                  setQueryPesquisa('');
+                  setEcraAtivo('pesquisa_ab');
+                }}
+                className="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-base px-5 py-3.5 rounded-xl shadow-lg shrink-0 min-h-[54px] active:scale-95 transition-transform"
+              >
+                Traçar Rota
+              </button>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <form onSubmit={handleAdicionarLocalPredefinido} className="flex items-center gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-amber-400 shrink-0">
+                  ★ Locais
+                </span>
+                <input
+                  type="text"
+                  value={novoLocalQuery}
+                  onChange={(e) => setNovoLocalQuery(e.target.value)}
+                  placeholder="Adicionar morada rápida..."
+                  className="flex-1 rounded-xl px-3.5 py-2.5 text-base"
+                />
+                <button
+                  type="submit"
+                  disabled={adicionandoLocal}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm px-4 py-3 rounded-xl flex items-center gap-1 shrink-0 min-h-[50px]"
+                >
+                  <Plus className="w-5 h-5" />
+                  <span>{adicionandoLocal ? '...' : 'Adicionar'}</span>
+                </button>
+              </form>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {locaisSalvos.map((local, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between bg-slate-800 hover:bg-slate-700/90 border border-slate-700 rounded-xl overflow-hidden"
+                  >
+                    <button
+                      onClick={() => iniciarTrajetoParaDestino(local)}
+                      className="flex-1 text-left px-3.5 py-3 min-h-[54px] min-w-0"
+                    >
+                      <div className="text-sm font-extrabold text-white truncate flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>{local.nome}</span>
+                      </div>
+                      {local.subtitulo && (
+                        <div className="text-xs text-slate-300 truncate pl-5">
+                          {local.subtitulo}
+                        </div>
+                      )}
+                    </button>
+                    <button
+                      onClick={() =>
+                        setLocaisSalvos((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="Remover local"
+                      className="px-3.5 py-4 text-slate-400 hover:text-rose-400 hover:bg-slate-900/50 border-l border-slate-700"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="md:col-span-5 space-y-4">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-sm font-extrabold text-slate-200">
+                  Excesso Radar:
+                </label>
+                <select
+                  value={excessoVelocidade}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setExcessoVelocidade(val);
+                    localStorage.setItem('excesso_velocidade_kmh', String(val));
+                  }}
+                  className="rounded-xl px-4 py-2 text-base font-extrabold min-w-[130px]"
+                >
+                  <option value={0}>0 km/h</option>
+                  <option value={5}>+5 km/h</option>
+                  <option value={10}>+10 km/h</option>
+                  <option value={15}>+15 km/h</option>
+                  <option value={20}>+20 km/h</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  onClick={() => setIaAtiva(!iaAtiva)}
+                  className={`min-h-[52px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 border-2 transition-all ${
+                    iaAtiva
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <span>✨ IA {iaAtiva ? 'Ativa ✓' : 'Off'}</span>
+                </button>
+
+                <button
+                  onClick={() => setVozAtiva(!vozAtiva)}
+                  className={`min-h-[52px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 border-2 transition-all ${
+                    vozAtiva
+                      ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  {vozAtiva ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                  <span>Voz {vozAtiva ? 'On' : 'Off'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-extrabold uppercase text-slate-200">
+                  Rotas GPX (0)
+                </span>
+                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-sm px-4 py-3 rounded-xl cursor-pointer flex items-center gap-2 min-h-[48px]">
+                  <Upload className="w-4 h-4" />
+                  <span>Carregar .GPX</span>
+                  <input type="file" accept=".gpx" className="hidden" />
+                </label>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Carrega um ficheiro <strong className="text-slate-200">.gpx</strong> para navegar
+                Turn-by-Turn com aviso de radares e meteorologia.
+              </p>
+            </div>
+          </div>
+        </main>
       </div>
     );
   }
 
-  if (activeNavStage && activeNavRoute) {
+  if (ecraAtivo === 'pesquisa_ab') {
     return (
-      <CockpitNavView
-        stage={activeNavStage}
-        stageWaypoints={
-          gpxArchive.find((g) => g.id === activeNavStage.id)?.waypoints || []
-        }
-        routeData={activeNavRoute}
-        onUpdateRouteData={(newRoute) => setActiveNavRoute(newRoute)}
-        voiceEnabled={voiceEnabled}
-        onToggleVoice={() => setVoiceEnabled((v) => !v)}
-        speedMarginKmh={speedMarginKmh}
-        onExitNavigation={() => {
-          setActiveNavStage(null);
-          setActiveNavRoute(null);
-        }}
-      />
+      <div className="min-h-screen w-screen bg-slate-950 text-white p-3 sm:p-5 flex flex-col gap-3 overflow-y-auto">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            onClick={() => setEcraAtivo('home')}
+            className="h-12 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-sm flex items-center gap-2"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span>Voltar</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setMarcarNoMapaAtivo(true);
+              setEcraAtivo('mapa_rota');
+            }}
+            className="h-12 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border-2 border-amber-500/60 text-amber-300 font-extrabold text-sm flex items-center gap-2"
+          >
+            <MapPin className="w-5 h-5" />
+            <span>Marcar no Mapa</span>
+          </button>
+        </div>
+
+        <form onSubmit={handleExecutarPesquisa} className="flex gap-2.5">
+          <div className="relative flex-1">
+            <input
+              type="text"
+              autoFocus
+              value={queryPesquisa}
+              onChange={(e) => setQueryPesquisa(e.target.value)}
+              placeholder="Escreve a morada, café, serra ou localidade..."
+              className="w-full h-14 rounded-2xl pl-4 pr-11 text-lg font-bold"
+            />
+            {queryPesquisa && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQueryPesquisa('');
+                  setSugestoesPesquisa([]);
+                }}
+                className="absolute right-3 top-3.5 text-slate-400 hover:text-white p-1"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={aPesquisar}
+            className="h-14 px-6 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-base flex items-center gap-2 shadow-lg shrink-0"
+          >
+            <Search className="w-5 h-5" />
+            <span>{aPesquisar ? 'A procurar...' : 'Procurar'}</span>
+          </button>
+        </form>
+
+        {sugestoesPesquisa.length > 0 ? (
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              Resultados encontrados (toca para calcular rota IA):
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {sugestoesPesquisa.map((item, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => iniciarTrajetoParaDestino(item)}
+                  className="text-left bg-slate-900 hover:bg-slate-800 border-2 border-slate-700 hover:border-amber-500 rounded-2xl p-4 transition-all min-h-[64px]"
+                >
+                  <div className="text-base font-extrabold text-white flex items-center gap-2">
+                    <MapPin className="w-5 h-5 text-amber-400 shrink-0" />
+                    <span className="truncate">{item.nome}</span>
+                  </div>
+                  {item.subtitulo && (
+                    <div className="text-xs font-medium text-slate-300 mt-1 pl-7 truncate">
+                      {item.subtitulo}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2 pt-1">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              Ou escolhe um local guardado:
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {locaisSalvos.map((local, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => iniciarTrajetoParaDestino(local)}
+                  className="text-left bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-2xl p-3.5 min-h-[58px]"
+                >
+                  <div className="text-sm font-extrabold text-amber-300">★ {local.nome}</div>
+                  {local.subtitulo && (
+                    <div className="text-xs text-slate-300 truncate">{local.subtitulo}</div>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     );
   }
 
-  return (
-    <div className="app-dvh-screen landscape:h-[100dvh] landscape:overflow-hidden flex flex-col pb-6 landscape:pb-2 safe-bottom">
-      {/* Cabeçalho compacto em modo horizontal */}
-      <header className="df2-header px-4 py-2.5 landscape:py-1.5 sticky top-0 z-30 shrink-0">
-        <div className="max-w-lg sm:max-w-xl landscape:max-w-none mx-auto flex items-center justify-between gap-2 safe-x">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="df2-brandmark shrink-0">
-              <MotoAtlasSoloLogo size={32} />
-            </div>
-            <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
-              <span className="font-extrabold text-sm text-white">MotoAtlas Solo</span>
-              <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                style={
-                  isOnline
-                    ? { background: 'rgba(102,187,154,0.2)', color: '#86efac' }
-                    : { background: 'rgba(230,162,60,0.25)', color: '#fde68a' }
-                }
-              >
-                {isOnline ? '● Online' : '● Offline'}
-              </span>
-              <span className="hidden sm:inline text-[11px] text-slate-300 truncate">
-                GPS Individual · GPX · Radares &amp; Copiloto IA
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="df2-version-badge">v{APP_VERSION}</span>
+  if (ecraAtivo === 'definicoes') {
+    return (
+      <div className="min-h-screen w-screen bg-slate-950 text-white p-4 flex items-center justify-center">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            localStorage.setItem('gemini_api_key', geminiKey.trim());
+            localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
+            setEcraAtivo('home');
+          }}
+          className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 w-full max-w-lg space-y-4 shadow-2xl"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-extrabold text-white">✨ Configuração do Copiloto IA</h2>
             <button
               type="button"
-              onClick={handleExitApp}
-              className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-red-600/90 hover:bg-red-600 text-white border border-red-400/40 shadow active:scale-95 transition"
-              title="Encerrar aplicação"
+              onClick={() => setEcraAtivo('home')}
+              className="p-2 rounded-xl bg-slate-800 text-slate-300"
             >
-              ⏻ Encerrar
+              <X className="w-6 h-6" />
             </button>
           </div>
-        </div>
-      </header>
 
-      {/* Conteúdo Principal: 1 coluna em vertical, 2 colunas assimétricas em horizontal */}
-      <main className="flex-1 min-h-0 px-4 pt-3 landscape:pt-2.5 max-w-lg sm:max-w-xl landscape:max-w-none mx-auto w-full safe-x grid grid-cols-1 landscape:grid-cols-12 gap-3.5 landscape:gap-2.5">
-        
-        {/* COLUNA ESQUERDA (7/12): Briefing IA + Navegação Ponto A->B + Locais Predefinidos */}
-        <div className="landscape:col-span-7 flex flex-col gap-2.5 min-h-0">
-          {isOnline && (startupBriefingLoading || startupBriefing) && (
-            <section
-              className="p-3 landscape:px-3 landscape:py-2 rounded-2xl space-y-1.5 landscape:space-y-1 transition shrink-0"
-              style={{
-                background:
-                  startupBriefing?.advisory?.riskLevel === 'danger'
-                    ? 'linear-gradient(135deg, rgba(127, 29, 29, 0.55), rgba(30, 27, 46, 0.9))'
-                    : startupBriefing?.advisory?.riskLevel === 'caution'
-                    ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.45), rgba(24, 39, 60, 0.92))'
-                    : 'linear-gradient(135deg, rgba(17, 37, 60, 0.92), rgba(24, 48, 76, 0.92))',
-                border:
-                  startupBriefing?.advisory?.riskLevel === 'danger'
-                    ? '1px solid #ef4444'
-                    : startupBriefing?.advisory?.riskLevel === 'caution'
-                    ? '1px solid #f59e0b'
-                    : '1px solid rgba(125, 211, 252, 0.3)',
-              }}
+          <div className="space-y-1.5">
+            <label className="text-sm font-bold text-slate-200">
+              Google Gemini API Key (opcional)
+            </label>
+            <input
+              type="password"
+              value={geminiKey}
+              onChange={(e) => setGeminiKey(e.target.value)}
+              placeholder="AIzaSy..."
+              className="w-full rounded-xl px-4 py-3 text-base"
+            />
+            <p className="text-xs text-slate-400">
+              Guardada apenas localmente no dispositivo. Sem chave, a app usa a análise
+              meteorológica automática via Open-Meteo.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-sm font-bold text-slate-200">
+              Desvio máximo aceitável para evitar chuva/vento: {toleranciaDesvioMin} min
+            </label>
+            <input
+              type="range"
+              min={5}
+              max={45}
+              step={5}
+              value={toleranciaDesvioMin}
+              onChange={(e) => setToleranciaDesvioMin(Number(e.target.value))}
+              className="w-full accent-amber-500 h-8"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setEcraAtivo('home')}
+              className="px-5 py-3 rounded-xl text-sm font-bold bg-slate-800 text-slate-200 min-h-[48px]"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-base shrink-0">
-                    {startupBriefing?.weather?.weatherIcon || '🤖'}
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
+            >
+              Guardar
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  const passoAtual = rotaSelecionada?.passos?.[0];
+  const proximoPasso = rotaSelecionada?.passos?.[1];
+  const horaChegadaPrevista = rotaSelecionada
+    ? new Date(Date.now() + rotaSelecionada.tempoEstimadoMin * 60_000).toLocaleTimeString('pt-PT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '--:--';
+
+  return (
+    <div className="fixed inset-0 w-screen h-screen bg-slate-950 flex flex-col sm:flex-row overflow-hidden select-none">
+      {!soMapaExpandido && (
+        <aside className="w-full sm:w-[44%] md:w-[40%] max-h-[52vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
+          <div className="p-2.5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+            <button
+              onClick={() => setEcraAtivo('home')}
+              className="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4 text-amber-400" />
+              <span>Início</span>
+            </button>
+
+            <div className="min-w-0 flex-1 text-center">
+              <div className="text-[11px] font-extrabold uppercase text-amber-400 truncate">
+                {destino?.nome || 'Toca no mapa'}
+              </div>
+            </div>
+
+            <button
+              onClick={() => setEcraAtivo('pesquisa_ab')}
+              className="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-600"
+            >
+              Alterar
+            </button>
+          </div>
+
+          {emNavegacao && rotaSelecionada ? (
+            <div className="p-3 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
+              <div className="bg-slate-800 border-2 border-emerald-500/60 rounded-2xl p-3 flex items-center gap-3">
+                <div className="w-14 h-14 rounded-xl bg-emerald-500/20 border border-emerald-400 flex items-center justify-center shrink-0">
+                  <CornerUpLeft className="w-8 h-8 text-emerald-300" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-2xl font-extrabold text-emerald-400 leading-none">
+                    {passoAtual ? `${passoAtual.distanciaMetros} m` : 'Em rota'}
+                  </div>
+                  <div className="text-sm font-extrabold text-white truncate mt-1">
+                    {passoAtual?.instrucao || 'Seguir o trajeto'}
+                  </div>
+                  <div className="text-xs text-slate-300 truncate">
+                    {passoAtual?.rua || rotaSelecionada.resumo}
+                  </div>
+                </div>
+              </div>
+
+              {proximoPasso && (
+                <div className="bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ArrowUp className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="text-xs font-bold text-slate-200 truncate">
+                      A seguir: {proximoPasso.instrucao} ({proximoPasso.rua})
+                    </span>
+                  </div>
+                  <span className="text-xs font-extrabold text-amber-400 shrink-0">
+                    +{proximoPasso.distanciaMetros} m
                   </span>
+                </div>
+              )}
+
+              <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300 truncate">
-                      🤖 Briefing Climático IA
+                    <div className="text-[10px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
+                      <Flag className="w-3 h-3" />
+                      <span>Destino</span>
                     </div>
-                    {startupBriefing?.weather && (
-                      <div className="text-xs font-black text-white truncate">
-                        {startupBriefing.weather.tempC != null
-                          ? `${startupBriefing.weather.tempC}°C`
-                          : '--'}{' '}
-                        · {startupBriefing.weather.weatherLabel} · 💨{' '}
-                        {startupBriefing.weather.windKmh} km/h
-                        {startupBriefing.weather.precipProbNext != null
-                          ? ` · 🌧️ ${startupBriefing.weather.precipProbNext}%`
-                          : ''}
-                      </div>
-                    )}
+                    <div className="text-xs font-bold text-white truncate">{destino?.nome}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-sm font-extrabold text-sky-400">
+                      {rotaSelecionada.distanciaKm} km • {rotaSelecionada.tempoEstimadoMin} min
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-300">
+                      Chegada {horaChegadaPrevista}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {startupBriefing?.advisory?.summaryText && (
-                    <button
-                      type="button"
-                      onClick={handleSpeakStartupBriefing}
-                      className="px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-indigo-600 text-white"
-                      title="Ouvir no intercomunicador"
-                    >
-                      🔊 Ouvir
-                    </button>
-                  )}
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
-                    type="button"
-                    disabled={startupBriefingLoading}
-                    onClick={runStartupWeatherAnalysis}
-                    className="px-2 py-1 rounded-xl text-[11px] font-bold bg-white/10 text-slate-200 disabled:opacity-50"
-                    title="Atualizar meteorologia"
+                    onClick={abrirNoGoogleMaps}
+                    className="bg-emerald-500 text-slate-950 font-extrabold text-xs py-3 rounded-xl min-h-[46px]"
                   >
-                    {startupBriefingLoading ? '⏳' : '🔄'}
+                    Google Maps ↗
+                  </button>
+                  <button
+                    onClick={() => setEmNavegacao(false)}
+                    className="bg-rose-600/90 text-white font-extrabold text-xs py-3 rounded-xl min-h-[46px]"
+                  >
+                    Terminar Rota
                   </button>
                 </div>
               </div>
-
-              <div className="text-[11px] leading-snug text-slate-200 line-clamp-2">
-                {startupBriefingLoading && !startupBriefing
-                  ? 'A consultar meteorologia e estado das vias na tua localização...'
-                  : startupBriefing?.advisory?.summaryText}
-              </div>
-            </section>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setFreeRideModalMode('navigate')}
-            className="w-full p-3.5 landscape:p-2.5 rounded-2xl text-left flex items-center justify-between gap-3 shadow-md transition active:scale-[0.99] shrink-0"
-            style={{
-              background: 'linear-gradient(135deg, #11253c, #1e466e)',
-              border: '1.5px solid rgba(214,186,130,0.45)',
-            }}
-          >
-            <div className="min-w-0">
-              <div className="text-base font-black text-white leading-tight">
-                🧭 Ir de Ponto A → B
-              </div>
-              <div className="text-xs text-sky-200 mt-0.5 truncate">
-                Autoestrada, Sem Portagens ou Estradas Nacionais
-              </div>
             </div>
-            <span className="px-4 py-2 rounded-xl text-xs font-black bg-emerald-400 text-slate-950 shadow shrink-0">
-              Traçar Rota
-            </span>
-          </button>
-
-          <section className="df-card p-3 flex flex-col flex-1 min-h-0 space-y-2">
-            <div className="flex items-center justify-between gap-2 shrink-0">
-              <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--gold)' }}>
-                ⭐ Locais Predefinidos
-              </div>
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={quickProfile}
-                  onChange={(e) => setQuickProfile(e.target.value)}
-                  className="df-input px-2.5 py-1 text-xs font-bold"
-                  title="Tipo de percurso para os atalhos"
-                >
-                  <option value="fastest">🛣️ Autoestrada</option>
-                  <option value="no_tolls">💶 Sem Portagens</option>
-                  <option value="national_roads">🏞️ Nacionais</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setFreeRideModalMode('add_place')}
-                  className="px-3 py-1 rounded-xl text-xs font-black bg-emerald-400 text-slate-950 shadow-sm"
-                >
-                  + Adicionar
-                </button>
-              </div>
+          ) : rotas.length > 0 ? (
+            <div className="flex-1 overflow-hidden">
+              <AiRouteSelector
+                modoAtivo={modoAtivo}
+                onChangeModo={(m) => {
+                  setRotaManualId(null);
+                  setModoAtivo(m);
+                }}
+                decisaoIA={decisaoIA}
+                carregandoIA={carregandoIA}
+                rotaSelecionada={rotaSelecionada}
+                onIniciarNavegacao={() => setEmNavegacao(true)}
+                onAbrirGoogleMaps={abrirNoGoogleMaps}
+              />
             </div>
-
-            {savedPlaces.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs py-3 text-center" style={{ color: 'var(--muted)' }}>
-                <span>
-                  Sem locais guardados. Toca em <b>+ Adicionar</b> para guardar <b>Casa</b>, <b>Trabalho</b> ou outros destinos frequentes.
-                </span>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2 landscape:overflow-y-auto pr-0.5">
-                {savedPlaces.map((place) => {
-                  const isBusy = startingId === place.id;
-                  return (
-                    <div
-                      key={place.id}
-                      className="p-2.5 rounded-xl flex items-center justify-between gap-1.5 transition hover:border-sky-400/50"
-                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-                    >
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleNavigateToSavedPlace(place)}
-                        className="min-w-0 flex-1 text-left py-0.5"
-                      >
-                        <div className="text-sm font-extrabold truncate text-white">
-                          {isBusy ? '⏳' : place.icon} {place.label}
-                        </div>
-                        <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
-                          {place.name}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSavedPlaces(deleteSavedPlace(place.id))}
-                        className="text-xs px-2 py-1.5 rounded-lg opacity-65 hover:opacity-100 hover:bg-red-500/20 text-red-300"
-                        title="Remover atalho"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* COLUNA DIREITA (5/12): Controlos Rápidos + Rotas GPX Arquivadas */}
-        <div className="landscape:col-span-5 flex flex-col gap-2.5 min-h-0">
-          <div className="df-card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-bold" style={{ color: 'var(--muted)' }}>
-                Excesso:
-              </span>
-              <select
-                value={speedMarginKmh}
-                onChange={(e) => setSpeedMarginKmh(Number(e.target.value))}
-                className="df-input px-2 py-1 font-bold"
-              >
-                <option value={0}>+0 km/h</option>
-                <option value={3}>+3 km/h</option>
-                <option value={5}>+5 km/h</option>
-                <option value={10}>+10 km/h</option>
-              </select>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowAiConfig((v) => !v)}
-                className="df-input px-2.5 py-1 font-bold"
-              >
-                🤖 {getSavedGeminiKey() ? 'IA ✓' : 'IA'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setVoiceEnabled((v) => !v)}
-                className="df-input px-2.5 py-1 font-bold"
-              >
-                {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
-              </button>
-            </div>
-          </div>
-
-          {showAiConfig && (
-            <div className="df-card p-3 space-y-2 text-xs shrink-0">
-              <div className="font-extrabold">🤖 Chave Google Gemini (Opcional)</div>
-              <div className="flex gap-1.5">
-                <input
-                  type="password"
-                  value={geminiKeyInput}
-                  onChange={(e) => setGeminiKeyInput(e.target.value)}
-                  placeholder="AIzaSy..."
-                  className="df-input flex-1 px-2.5 py-1.5 text-xs min-w-0"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveGeminiKey(geminiKeyInput);
-                    setShowAiConfig(false);
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl font-extrabold text-slate-950 bg-emerald-400 shrink-0"
-                >
-                  Guardar
-                </button>
-                {getSavedGeminiKey() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearGeminiKey();
-                      setGeminiKeyInput('');
-                    }}
-                    className="px-2 py-1.5 rounded-xl font-bold bg-red-600/80 text-white shrink-0"
-                  >
-                    Limpar
-                  </button>
-                )}
+          ) : (
+            <div className="p-4 flex-1 flex flex-col items-center justify-center text-center space-y-2">
+              <MapPin className="w-8 h-8 text-amber-400" />
+              <div className="text-sm font-extrabold text-white">
+                {carregandoRotas
+                  ? 'A calcular alternativas e clima...'
+                  : 'Toca em qualquer ponto do mapa para marcar o destino'}
               </div>
             </div>
           )}
+        </aside>
+      )}
 
-          <section className="df-card p-3 flex flex-col flex-1 min-h-0 space-y-2">
-            <div className="flex items-center justify-between gap-2 shrink-0">
-              <div className="text-xs font-extrabold uppercase tracking-wider truncate" style={{ color: 'var(--gold)' }}>
-                📂 Rotas GPX ({gpxArchive.length})
-              </div>
-              <div className="shrink-0">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".gpx,application/gpx+xml"
-                  onChange={handleGpxFileChange}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-2.5 py-1 rounded-xl text-xs font-extrabold text-white shadow"
-                  style={{ background: '#1E466E', border: '1px solid rgba(125,211,252,0.3)' }}
-                >
-                  📥 Carregar .GPX
-                </button>
-              </div>
-            </div>
-
-            {gpxArchive.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-3 text-center space-y-1.5">
-                <div className="text-xl">🗺️</div>
-                <div className="text-xs font-bold">Sem ficheiros GPX arquivados</div>
-                <p className="text-[11px] m-0" style={{ color: 'var(--muted)' }}>
-                  Carrega um ficheiro <b>.gpx</b> para navegar Turn-by-Turn com aviso de radares.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2 landscape:overflow-y-auto pr-0.5">
-                {gpxArchive.map((gpx) => {
-                  const hasOfflineCache = Boolean(loadStageNavRoute(gpx.id));
-                  const isStarting = startingId === gpx.id;
-
-                  return (
-                    <div
-                      key={gpx.id}
-                      className="p-2.5 rounded-xl space-y-2"
-                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase" style={{ color: 'var(--gold)' }}>
-                            <span>{gpx.distanceKm} km</span>
-                            {hasOfflineCache && (
-                              <span className="text-emerald-400">· ✓ Offline</span>
-                            )}
-                          </div>
-                          <h3 className="text-sm font-bold m-0 truncate text-white">{gpx.title}</h3>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirm(`Remover "${gpx.title}" do arquivo?`)) {
-                              setGpxArchive(deleteGpxFromArchive(gpx.id));
-                            }
-                          }}
-                          className="px-1.5 py-1 rounded-lg text-xs text-red-400 hover:bg-red-500/15 shrink-0"
-                          title="Eliminar GPX"
-                        >
-                          🗑️
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={isStarting}
-                          onClick={() => handleStartGpxRoute(gpx)}
-                          className="flex-1 py-2 rounded-xl text-xs font-black text-slate-950 bg-emerald-400 shadow flex items-center justify-center gap-1.5 disabled:opacity-50"
-                        >
-                          {isStarting ? '⏳ A calcular...' : '🧭 Iniciar'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isOnline || prefetchProgress[gpx.id] != null}
-                          onClick={() => handlePrefetchGpxOffline(gpx)}
-                          className="df-input px-2.5 py-2 rounded-xl text-[11px] font-extrabold shrink-0 disabled:opacity-50"
-                          title="Pré-descarregar mapa e radares fixos para uso offline"
-                        >
-                          {prefetchProgress[gpx.id] != null
-                            ? prefetchProgress[gpx.id] === 100
-                              ? '✅'
-                              : `${prefetchProgress[gpx.id]}%`
-                            : hasOfflineCache
-                            ? '🗺️'
-                            : '📥'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-      </main>
-
-      {freeRideModalMode && (
-        <FreeRideModal
-          initialMode={freeRideModalMode}
-          onClose={() => setFreeRideModalMode(null)}
-          onPlacesUpdated={(updatedPlaces) => setSavedPlaces(updatedPlaces)}
-          onStartFreeRide={(stageObj, routeObj) => {
-            setFreeRideModalMode(null);
-            setActiveNavStage(stageObj);
-            setActiveNavRoute(routeObj);
+      <main className="relative flex-1 h-full w-full z-10">
+        <FreeRideView
+          origem={origem}
+          destino={destino}
+          rotas={rotas}
+          rotaAtivaId={rotaSelecionada?.id}
+          onSelectRota={(id) => setRotaManualId(id)}
+          layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
+          onMapClick={(lat, lng) => {
+            if (marcarNoMapaAtivo || !destino) {
+              iniciarTrajetoParaDestino({
+                nome: `Ponto no Mapa (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+                lat,
+                lng,
+              });
+            }
           }}
         />
-      )}
+
+        <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+          <button
+            onClick={() => atualizarGPS(false)}
+            title="Centrar no GPS"
+            className="h-12 w-12 rounded-2xl bg-slate-900/95 border-2 border-slate-600 text-emerald-400 flex items-center justify-center shadow-xl"
+          >
+            <LocateFixed className="w-5 h-5" />
+          </button>
+
+          <button
+            onClick={() => setSoMapaExpandido(!soMapaExpandido)}
+            className="h-12 px-4 rounded-2xl bg-slate-900/95 border-2 border-amber-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-2 shadow-xl"
+          >
+            {soMapaExpandido ? (
+              <>
+                <Minimize2 className="w-4 h-4 text-amber-400" />
+                <span>Mostrar Painel</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-4 h-4 text-amber-400" />
+                <span>Só Mapa</span>
+              </>
+            )}
+          </button>
+        </div>
+      </main>
     </div>
   );
 }
