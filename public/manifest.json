@@ -1,0 +1,17 @@
+{
+  "name": "MotoAtlas Solo · Navegação Moto",
+  "short_name": "MotoAtlas Solo",
+  "description": "Cockpit Turn-by-Turn individual com GPX offline, perfis de estrada, radares fixos e Copiloto IA",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#09121d",
+  "theme_color": "#09121d",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='%2309121d'/%3E%3Cpath d='M21 50 L28 16 H36 L43 50 Z' fill='%231e293b' stroke='%23d6ba82' stroke-width='2'/%3E%3Cpath d='M32 9 L39 18 H25 Z' fill='%2310b981'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}
