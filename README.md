@@ -1,11 +1,7 @@
-# MotoAtlas Solo Premium (v1.5.0)
+# MotoAtlas Solo Premium (v1.6.0)
 
-Sistema completo de navegação GPS individual para motociclistas com:
-- **Curvy Roads (Estradas Sinuosas):** Cálculo de trajeto secundário sem autoestradas/portagens com índice percentual de sinuosidade.
-- **Heading-Up & Seta Direcional:** Rotação automática do mapa no sentido da marcha (`Compass`) e marcador vetorial orientado por GPS.
-- **Radares Dinâmicos PT/ES + Pessoais:** Combinação da rede SINCRO Portugal, consulta dinâmica Overpass OSM (`highway=speed_camera`) para Portugal/Espanha e botão rápido `+Radar` no cockpit.
-- **Diário de Bordo & Exportação `.GPX`:** Gravação automática de telemetria (distância, velocidade média/máxima, altitude) com exportação direta para `.gpx`.
-- **Intercom Bluetooth Pre-Roll:** Pulso de ativação de `320 ms` antes da voz TTS para evitar cortes da primeira sílaba em intercomunicadores Cardo/Sena.
-- **Gestão de Autonomia e Corrente:** Odómetro parcial de depósito (`Atestar`) e contador de lubrificação da corrente (`600 km`).
-- **PWA Offline (`public/sw.js`):** Service Worker com cache de mosaicos OpenStreetMap para zonas de serra sem cobertura móvel.
-- **Pasta Editável `public/logos/`:** Todos os emblemas da aplicação e das marcas de mota disponíveis em PNG `512x512`.
+Cockpit GPS completo para motociclistas com navegação ponto-a-ponto e **Modo Condução Livre (sem destino definido)**:
+- **Condução Livre (Free Ride):** Mapa orientado no sentido da marcha (*Heading-Up*), velocímetro GPS, deteção automática da via atual e respetivo limite de velocidade via OpenStreetMap, altitude em metros, bússola, radar/ponto negro mais próximo num raio de 5 km e gravação automática do trilho em `.GPX`.
+- **Curvy Roads (Estradas Sinuosas):** Perfil dedicado que evita autoestradas/portagens e calcula o índice percentual de sinuosidade.
+- **Radares Dinâmicos PT/ES + Pessoais:** Rede SINCRO Portugal + radares OSM num raio de 15 km / ao longo da rota + botão `+Marcar Radar`.
+- **Intercom Bluetooth Pre-Roll & PWA Offline:** Pulso de ativação de `320 ms` para intercomunicadores Cardo/Sena e Service Worker com cache de mapas OpenStreetMap.
