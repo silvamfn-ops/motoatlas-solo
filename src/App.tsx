@@ -36,8 +36,6 @@ import {
   Mountain,
   Radio,
   Wrench,
-  PhoneIncoming,
-  PhoneOff,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -52,11 +50,6 @@ import {
 } from './services/routingService';
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
 import { consultarIncidentesEmRaio, IncidenteTransito } from './services/trafficService';
-import {
-  ChamadaRecebida,
-  consultarChamadaAtivaSupabase,
-  enviarTesteChamadaSupabase,
-} from './services/incomingCallService';
 import {
   calcularBearingGraus,
   calcularDistanciaMetros,
@@ -124,19 +117,6 @@ export default function App() {
       import.meta.env.VITE_TOMTOM_API_KEY ||
       ''
   );
-  const [supabaseUrl, setSupabaseUrl] = useState<string>(
-    () => localStorage.getItem('motoatlas_supabase_url') || ''
-  );
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState<string>(
-    () => localStorage.getItem('motoatlas_supabase_anon_key') || ''
-  );
-  const [supabaseCanalChamadas, setSupabaseCanalChamadas] = useState<string>(
-    () => localStorage.getItem('motoatlas_supabase_canal') || 'motoatlas-principal'
-  );
-  const [chamadaAtiva, setChamadaAtiva] = useState<ChamadaRecebida | null>(null);
-  const [chamadaIgnoradaId, setChamadaIgnoradaId] = useState<string | null>(null);
-  const ultimaChamadaAnunciadaRef = useRef<string>('');
-  const [estadoTesteChamada, setEstadoTesteChamada] = useState<string | null>(null);
   const [toleranciaDesvioMin, setToleranciaDesvioMin] = useState<number>(() =>
     Number(localStorage.getItem('ia_tolerancia_min') || 20)
   );
@@ -179,6 +159,9 @@ export default function App() {
 
   const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
   const [modoMinimalistaPreto, setModoMinimalistaPreto] = useState<boolean>(false);
+  const [ecraPretoInvertido, setEcraPretoInvertido] = useState<boolean>(
+    () => localStorage.getItem('motoatlas_ecra_preto_invertido') === 'true'
+  );
   const [alertaEcraPretoExpandido, setAlertaEcraPretoExpandido] = useState<boolean>(false);
   const [alertaCockpitExpandido, setAlertaCockpitExpandido] = useState<boolean>(false);
   const [resumoPosViagem, setResumoPosViagem] = useState<{
@@ -619,54 +602,6 @@ export default function App() {
     excessoVelocidade,
     falarTexto,
   ]);
-
-  // Receptor de Chamadas do Telemóvel Secundário via Supabase
-  useEffect(() => {
-    if (!supabaseUrl.trim() || !supabaseAnonKey.trim() || appEncerrada) {
-      setChamadaAtiva(null);
-      return;
-    }
-
-    let cancelado = false;
-
-    const verificarChamada = async () => {
-      const reg = await consultarChamadaAtivaSupabase(
-        supabaseUrl,
-        supabaseAnonKey,
-        supabaseCanalChamadas
-      );
-      if (cancelado) return;
-
-      if (!reg) {
-        setChamadaAtiva(null);
-        setChamadaIgnoradaId(null);
-        ultimaChamadaAnunciadaRef.current = '';
-        return;
-      }
-
-      const assinatura = `${reg.id}_${reg.atualizado_em}`;
-      if (chamadaIgnoradaId === assinatura) {
-        setChamadaAtiva(null);
-        return;
-      }
-
-      setChamadaAtiva(reg);
-
-      if (ultimaChamadaAnunciadaRef.current !== assinatura) {
-        ultimaChamadaAnunciadaRef.current = assinatura;
-        const quem = reg.nome_contacto?.trim() || reg.numero || 'Número desconhecido';
-        falarTexto(`Chamada a entrar no telemóvel: ${quem}.`);
-      }
-    };
-
-    verificarChamada();
-    const interval = setInterval(verificarChamada, 2000);
-
-    return () => {
-      cancelado = true;
-      clearInterval(interval);
-    };
-  }, [supabaseUrl, supabaseAnonKey, supabaseCanalChamadas, appEncerrada, chamadaIgnoradaId, falarTexto]);
 
   // Monitorização de Trânsito, Acidentes e Cortes de Estrada em Tempo Real (TomTom Live)
   useEffect(() => {
@@ -1333,55 +1268,6 @@ export default function App() {
   // ============================================================================
   // ECRÃ DE STAND-BY
   // ============================================================================
-  const renderBannerChamadaRecebida = () => {
-    if (!chamadaAtiva) return null;
-    const assinatura = `${chamadaAtiva.id}_${chamadaAtiva.atualizado_em}`;
-    const nomeExibir = chamadaAtiva.nome_contacto?.trim() || 'Chamada Recebida';
-    const numeroExibir = chamadaAtiva.numero?.trim() || '';
-
-    return (
-      <div
-        onClick={(e) => {
-          e.stopPropagation();
-          setChamadaIgnoradaId(assinatura);
-          setChamadaAtiva(null);
-        }}
-        className="fixed top-3 left-3 right-3 sm:left-auto sm:right-5 sm:w-[420px] z-[7000] bg-emerald-950/95 border-[3px] border-emerald-400 rounded-3xl p-4 shadow-[0_0_35px_rgba(16,185,129,0.55)] flex items-center justify-between gap-3 animate-pulse cursor-pointer select-none"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-lg">
-            <PhoneIncoming className="w-7 h-7 stroke-[2.6]" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
-              📞 A Ligar no Telemóvel
-            </div>
-            <div className="text-lg sm:text-xl font-black text-white truncate leading-tight">
-              {nomeExibir}
-            </div>
-            {numeroExibir && numeroExibir !== nomeExibir && (
-              <div className="text-xs font-bold text-emerald-200 truncate">{numeroExibir}</div>
-            )}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setChamadaIgnoradaId(assinatura);
-            setChamadaAtiva(null);
-          }}
-          title="Ocultar aviso de chamada"
-          className="h-11 px-3 rounded-2xl bg-slate-900/90 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold flex items-center gap-1 shrink-0"
-        >
-          <PhoneOff className="w-4 h-4" />
-          <span>Ocultar</span>
-        </button>
-      </div>
-    );
-  };
-
   // ============================================================================
   // MODAL DE RESUMO PÓS-VIAGEM (DISTÂNCIA, TEMPO, VELOCIDADE, ALTITUDE & GPX)
   // ============================================================================
@@ -2031,7 +1917,6 @@ export default function App() {
   if (ecraAtivo === 'definicoes') {
     return (
       <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-5 flex items-center justify-center overflow-y-auto">
-        {renderBannerChamadaRecebida()}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -2042,12 +1927,6 @@ export default function App() {
             localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
             localStorage.setItem('motoatlas_voz_pt_uri', vozPtUri);
             localStorage.setItem('motoatlas_cor_ecra_preto', corEcraPreto);
-            localStorage.setItem('motoatlas_supabase_url', supabaseUrl.trim());
-            localStorage.setItem('motoatlas_supabase_anon_key', supabaseAnonKey.trim());
-            localStorage.setItem(
-              'motoatlas_supabase_canal',
-              supabaseCanalChamadas.trim() || 'motoatlas-principal'
-            );
             setEcraAtivo('home');
           }}
           className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 w-full max-w-2xl space-y-4 shadow-2xl my-auto"
@@ -2152,77 +2031,6 @@ export default function App() {
                 Opcional (plano gratuito até 2.500 pedidos/dia em developer.tomtom.com). Ativa alertas de acidentes, filas e cortes de via no mapa, na voz e no Copiloto IA.
               </p>
             </div>
-
-            {/* Ponte de Chamadas Android -> iPhone via Supabase */}
-            <div className="sm:col-span-2 bg-slate-950/80 border border-emerald-500/40 rounded-2xl p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase text-emerald-300 flex items-center gap-1.5">
-                  <PhoneIncoming className="w-4 h-4" />
-                  <span>Identificador de Chamadas do Telemóvel (Supabase + MacroDroid)</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setEstadoTesteChamada('A enviar...');
-                    const ok = await enviarTesteChamadaSupabase(
-                      supabaseUrl,
-                      supabaseAnonKey,
-                      supabaseCanalChamadas,
-                      'a_tocar'
-                    );
-                    if (ok) {
-                      setEstadoTesteChamada('✓ Banner ativado! A desligar em 6s...');
-                      setTimeout(() => {
-                        enviarTesteChamadaSupabase(
-                          supabaseUrl,
-                          supabaseAnonKey,
-                          supabaseCanalChamadas,
-                          'terminada'
-                        );
-                        setEstadoTesteChamada(null);
-                      }, 6000);
-                    } else {
-                      setEstadoTesteChamada('Erro: verifica URL, Anon Key e tabela motoatlas_chamadas');
-                    }
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-emerald-300 text-[11px] font-extrabold shrink-0"
-                >
-                  Simular Chamada
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={supabaseUrl}
-                  onChange={(e) => setSupabaseUrl(e.target.value)}
-                  placeholder="Supabase URL (https://xxx.supabase.co)"
-                  className="w-full rounded-xl px-3 py-2 text-xs bg-slate-900 border border-slate-700 text-white"
-                />
-                <input
-                  type="password"
-                  value={supabaseAnonKey}
-                  onChange={(e) => setSupabaseAnonKey(e.target.value)}
-                  placeholder="Supabase Anon Public Key (eyJ...)"
-                  className="w-full rounded-xl px-3 py-2 text-xs bg-slate-900 border border-slate-700 text-white"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold text-slate-400 shrink-0">ID Canal:</span>
-                <input
-                  type="text"
-                  value={supabaseCanalChamadas}
-                  onChange={(e) => setSupabaseCanalChamadas(e.target.value)}
-                  placeholder="motoatlas-principal"
-                  className="flex-1 rounded-xl px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 text-white"
-                />
-              </div>
-
-              {estadoTesteChamada && (
-                <div className="text-[11px] font-bold text-amber-300">{estadoTesteChamada}</div>
-              )}
-            </div>
           </div>
 
           <div className="space-y-1">
@@ -2325,7 +2133,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.9.0)
+              Guardar (v1.9.2)
             </button>
           </div>
         </form>
@@ -2407,9 +2215,23 @@ export default function App() {
   };
 
   // ============================================================================
-  // ECRÃ 4A: MODO MINIMALISTA TURN-BY-TURN SOBRE FUNDO COMPLETAMENTE PRETO (#000000)
+  // ECRÃ 4A: MODO MINIMALISTA TURN-BY-TURN (OLED PRETO OU LCD DIA INVERTIDO)
   // ============================================================================
   if ((emNavegacao || modoConducaoLivre) && modoMinimalistaPreto && (rotaSelecionada || modoConducaoLivre)) {
+    const inv = ecraPretoInvertido;
+    const corDestaqueHex = inv ? '#09090b' : paletaEcraPreto.hex;
+    const corDestaqueTextCls = inv ? 'text-zinc-950' : paletaEcraPreto.textCls;
+    const corDestaqueBorderCls = inv ? 'border-zinc-900' : paletaEcraPreto.borderCls;
+
+    const alternarInversaoSolar = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setEcraPretoInvertido((prev) => {
+        const next = !prev;
+        localStorage.setItem('motoatlas_ecra_preto_invertido', String(next));
+        return next;
+      });
+    };
+
     const totalAlertasOled =
       (radarProximo ? 1 : 0) +
       (incidenteProximo ? 1 : 0) +
@@ -2426,55 +2248,103 @@ export default function App() {
           className="space-y-1.5 cursor-pointer z-30"
         >
           {incidenteProximo && (
-            <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2">
+            <div
+              className={`border-2 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 ${
+                inv
+                  ? 'bg-orange-100 border-orange-600 text-zinc-950'
+                  : 'bg-orange-950/95 border-orange-400 text-white'
+              }`}
+            >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="text-xl shrink-0">🚧</span>
                 <div className="min-w-0">
-                  <div className="text-xs font-black uppercase text-orange-300 truncate">
+                  <div
+                    className={`text-xs font-black uppercase truncate ${
+                      inv ? 'text-orange-900' : 'text-orange-300'
+                    }`}
+                  >
                     {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
                   </div>
-                  <div className="text-[11px] text-white truncate">
+                  <div className="text-[11px] font-bold truncate">
                     {incidenteProximo.incidente.descricao}
                   </div>
                 </div>
               </div>
-              <span className="text-[10px] font-black uppercase text-orange-300 shrink-0">✕</span>
+              <span
+                className={`text-[10px] font-black uppercase shrink-0 ${
+                  inv ? 'text-orange-900' : 'text-orange-300'
+                }`}
+              >
+                ✕
+              </span>
             </div>
           )}
 
           {radarProximo && (
             <div
               className={`border-2 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 ${
-                emExcesso ? 'bg-rose-950 border-rose-500' : 'bg-amber-950/95 border-amber-400'
+                inv
+                  ? emExcesso
+                    ? 'bg-rose-100 border-rose-700 text-zinc-950'
+                    : 'bg-amber-100 border-amber-700 text-zinc-950'
+                  : emExcesso
+                  ? 'bg-rose-950 border-rose-500 text-white'
+                  : 'bg-amber-950/95 border-amber-400 text-white'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <Camera className="w-6 h-6 text-amber-300 shrink-0" />
+                <Camera className={`w-6 h-6 shrink-0 ${inv ? 'text-amber-800' : 'text-amber-300'}`} />
                 <div className="min-w-0">
-                  <div className="text-xs font-black uppercase text-amber-300 truncate">
+                  <div
+                    className={`text-xs font-black uppercase truncate ${
+                      inv ? 'text-amber-900' : 'text-amber-300'
+                    }`}
+                  >
                     📷 RADAR ({radarProximo.radar.via}) • A {radarProximo.distanciaMetros} m • LIMITE {radarProximo.radar.limiteKmh} KM/H
                   </div>
-                  <div className="text-[11px] text-white truncate">{radarProximo.radar.local}</div>
+                  <div className="text-[11px] font-bold truncate">{radarProximo.radar.local}</div>
                 </div>
               </div>
-              <span className="text-[10px] font-black uppercase text-amber-300 shrink-0">✕</span>
+              <span
+                className={`text-[10px] font-black uppercase shrink-0 ${
+                  inv ? 'text-amber-900' : 'text-amber-300'
+                }`}
+              >
+                ✕
+              </span>
             </div>
           )}
 
           {pontoNegroProximo && (
-            <div className="bg-rose-950/95 border-2 border-rose-500 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2">
+            <div
+              className={`border-2 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 ${
+                inv
+                  ? 'bg-rose-100 border-rose-700 text-zinc-950'
+                  : 'bg-rose-950/95 border-rose-500 text-white'
+              }`}
+            >
               <div className="flex items-center gap-2.5 min-w-0">
-                <ShieldAlert className="w-6 h-6 text-rose-400 shrink-0" />
+                <ShieldAlert className={`w-6 h-6 shrink-0 ${inv ? 'text-rose-700' : 'text-rose-400'}`} />
                 <div className="min-w-0">
-                  <div className="text-xs font-black uppercase text-rose-300 truncate">
+                  <div
+                    className={`text-xs font-black uppercase truncate ${
+                      inv ? 'text-rose-900' : 'text-rose-300'
+                    }`}
+                  >
                     ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • A {pontoNegroProximo.distanciaMetros} m
                   </div>
-                  <div className="text-[11px] text-white truncate">
+                  <div className="text-[11px] font-bold truncate">
                     {pontoNegroProximo.ponto.zona} — {pontoNegroProximo.ponto.riscoMotociclistas}
                   </div>
                 </div>
               </div>
-              <span className="text-[10px] font-black uppercase text-rose-300 shrink-0">✕</span>
+              <span
+                className={`text-[10px] font-black uppercase shrink-0 ${
+                  inv ? 'text-rose-900' : 'text-rose-300'
+                }`}
+              >
+                ✕
+              </span>
             </div>
           )}
         </div>
@@ -2486,45 +2356,81 @@ export default function App() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onClick={() => setModoMinimalistaPreto(false)}
-        className="fixed inset-0 z-[5000] bg-black text-white px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col justify-between overflow-hidden select-none cursor-pointer"
+        className={`fixed inset-0 z-[5000] px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col justify-between overflow-hidden select-none cursor-pointer transition-colors duration-200 ${
+          inv ? 'bg-[#e7ebe4] text-zinc-950' : 'bg-black text-white'
+        }`}
       >
-        {renderBannerChamadaRecebida()}
         {/* ================================================================= */}
-        {/* 1. TOPO: DESTINO / VIA + PROGRESSO + BOTÃO COCKPIT + MAPA         */}
+        {/* 1. TOPO: DESTINO / VIA + PROGRESSO + BOTÃO INVERTER SOL + COCKPIT */}
         {/* ================================================================= */}
         <div className="space-y-1.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
-              <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-400 truncate">
+              <span
+                className={`text-xs sm:text-sm font-black uppercase tracking-wider truncate ${
+                  inv ? 'text-zinc-900' : 'text-amber-400'
+                }`}
+              >
                 {modoConducaoLivre ? infoViaLivre?.nomeVia || 'Condução Livre' : destino?.nome}
               </span>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
               {altitudeGpsMetros !== null && (
-                <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl border border-zinc-800 text-xs font-bold text-zinc-300">
-                  <Mountain className="w-3.5 h-3.5 text-sky-400" />
+                <div
+                  className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl border text-xs font-extrabold ${
+                    inv
+                      ? 'bg-[#dce2d8] border-zinc-400 text-zinc-900'
+                      : 'border-zinc-800 text-zinc-300'
+                  }`}
+                >
+                  <Mountain className={`w-3.5 h-3.5 ${inv ? 'text-zinc-800' : 'text-sky-400'}`} />
                   <span>{altitudeGpsMetros}m</span>
                 </div>
               )}
 
               <button
+                type="button"
+                onClick={alternarInversaoSolar}
+                title={inv ? 'Mudar para Fundo Preto OLED (Noite)' : 'Inverter Cores para Sol Intenso (LCD Honda)'}
+                className={`h-9 px-3 rounded-xl border-2 text-xs font-black flex items-center gap-1.5 active:scale-95 transition-transform ${
+                  inv
+                    ? 'bg-zinc-900 border-zinc-950 text-amber-300 shadow-sm'
+                    : 'bg-zinc-900 border-amber-400/70 text-amber-300'
+                }`}
+              >
+                {inv ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                <span>{inv ? 'Noite OLED' : 'Sol / LCD'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setModoMinimalistaPreto(false);
                 }}
-                className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-extrabold text-zinc-200 flex items-center gap-1.5"
+                className={`h-9 px-3 rounded-xl border text-xs font-black flex items-center gap-1.5 ${
+                  inv
+                    ? 'bg-[#d5dcd0] border-zinc-400 text-zinc-950'
+                    : 'bg-zinc-900 border-zinc-700 text-zinc-200'
+                }`}
               >
-                <Layers className="w-4 h-4 text-sky-400" />
+                <Layers className={`w-4 h-4 ${inv ? 'text-zinc-900' : 'text-sky-400'}`} />
                 <span>Cockpit + Mapa</span>
               </button>
             </div>
           </div>
 
-          <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
+          <div
+            className={`w-full h-1.5 rounded-full overflow-hidden ${
+              inv ? 'bg-zinc-400/60' : 'bg-zinc-900'
+            }`}
+          >
             <div
-              className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500"
+              className={`h-full transition-all duration-500 ${
+                inv ? 'bg-zinc-900' : 'bg-gradient-to-r from-sky-500 to-emerald-400'
+              }`}
               style={{ width: `${percentagemConcluida}%` }}
             />
           </div>
@@ -2542,14 +2448,24 @@ export default function App() {
             <div
               className={`flex items-baseline gap-2 px-4 py-2 rounded-2xl border-[3px] ${
                 emExcesso
-                  ? 'border-rose-500 bg-rose-950/60 text-rose-400 animate-pulse'
+                  ? inv
+                    ? 'border-rose-700 bg-rose-200 text-rose-900 animate-pulse'
+                    : 'border-rose-500 bg-rose-950/60 text-rose-400 animate-pulse'
+                  : inv
+                  ? 'border-zinc-900 bg-[#dfe4db] text-zinc-950'
                   : 'border-zinc-700 bg-zinc-950 text-white'
               }`}
             >
               <span className="text-[72px] font-black tracking-tighter leading-none">
                 {velocidadeAtualKmh}
               </span>
-              <span className="text-xs font-black uppercase text-zinc-400">KM/H</span>
+              <span
+                className={`text-xs font-black uppercase ${
+                  inv ? 'text-zinc-700' : 'text-zinc-400'
+                }`}
+              >
+                KM/H
+              </span>
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -2562,14 +2478,22 @@ export default function App() {
                   }}
                   title="Toque para expandir ou recolher os avisos de via/radar"
                   className={`relative h-16 px-3.5 rounded-2xl border-[3px] flex items-center justify-center gap-1 transition-all active:scale-95 ${
-                    alertaEcraPretoExpandido
+                    inv
+                      ? alertaEcraPretoExpandido
+                        ? 'bg-zinc-950 border-zinc-950 text-amber-300'
+                        : 'bg-amber-300 border-zinc-950 text-zinc-950 animate-pulse'
+                      : alertaEcraPretoExpandido
                       ? 'bg-amber-400 border-white text-black shadow-[0_0_20px_rgba(251,191,36,0.65)]'
                       : 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
                   }`}
                 >
                   <AlertTriangle className="w-8 h-8 stroke-[2.8]" />
                   {totalAlertasOled > 1 && (
-                    <span className="text-xs font-black px-1.5 py-0.5 rounded-full bg-black text-amber-300">
+                    <span
+                      className={`text-xs font-black px-1.5 py-0.5 rounded-full ${
+                        inv ? 'bg-zinc-950 text-amber-300' : 'bg-black text-amber-300'
+                      }`}
+                    >
                       {totalAlertasOled}
                     </span>
                   )}
@@ -2585,46 +2509,56 @@ export default function App() {
           {/* Bloco Central de Manobra (Seta + Metros + Instrução + Rua + Faixas) */}
           <div className="flex flex-col items-center justify-center gap-3 my-auto">
             <div
-              className={`w-44 h-44 rounded-3xl bg-zinc-950 border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-3 shadow-[0_0_28px_rgba(255,255,255,0.1)]`}
+              className={`w-44 h-44 rounded-3xl border-[3px] ${corDestaqueBorderCls} flex items-center justify-center shrink-0 p-3 ${
+                inv
+                  ? 'bg-[#dfe4db] shadow-inner'
+                  : 'bg-zinc-950 shadow-[0_0_28px_rgba(255,255,255,0.1)]'
+              }`}
             >
               <ManeuverArrow
                 tipoManobra={passoAtual?.tipoManobra}
                 modificador={passoAtual?.modificador}
                 saidaRotunda={passoAtual?.saidaRotunda}
                 strokeWidth={4.2}
-                corDestaqueRotunda={paletaEcraPreto.hex}
-                className={`w-36 h-36 ${paletaEcraPreto.textCls}`}
+                corDestaqueRotunda={corDestaqueHex}
+                className={`w-36 h-36 ${corDestaqueTextCls}`}
               />
             </div>
 
             <div className="text-center space-y-1.5 max-w-xl">
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <span
-                  className={`text-6xl font-black tracking-tight ${paletaEcraPreto.textCls} leading-none`}
+                  className={`text-6xl font-black tracking-tight ${corDestaqueTextCls} leading-none`}
                 >
                   {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
                 </span>
                 {etiquetaSaidaRotunda && (
                   <span
-                    style={{ backgroundColor: paletaEcraPreto.hex }}
-                    className="text-black text-lg font-black px-3.5 py-1 rounded-2xl shadow-lg"
+                    style={{ backgroundColor: corDestaqueHex }}
+                    className={`text-lg font-black px-3.5 py-1 rounded-2xl shadow-lg ${
+                      inv ? 'text-white' : 'text-black'
+                    }`}
                   >
                     {etiquetaSaidaRotunda}
                   </span>
                 )}
               </div>
-              <div className="text-2xl font-black text-white leading-tight">
+              <div
+                className={`text-2xl font-black leading-tight ${
+                  inv ? 'text-zinc-950' : 'text-white'
+                }`}
+              >
                 {modoConducaoLivre
                   ? infoViaLivre?.nomeVia || 'Condução Livre Ativa'
                   : passoAtual?.instrucao || 'Seguir o trajeto'}
               </div>
-              <div className="text-base font-bold text-zinc-300">
+              <div className={`text-base font-extrabold ${inv ? 'text-zinc-700' : 'text-zinc-300'}`}>
                 {modoConducaoLivre
                   ? `Rumo ${grausParaPontoCardeal(headingGpsGraus)} (${headingGpsGraus}°) • ${kmSessaoLivre.toFixed(1)} km`
                   : passoAtual?.rua || rotaSelecionada?.resumo}
               </div>
               <div className="pt-1">
-                <LaneGuidanceBar faixas={passoAtual?.faixas} grande corAtivaHex={paletaEcraPreto.hex} />
+                <LaneGuidanceBar faixas={passoAtual?.faixas} grande corAtivaHex={corDestaqueHex} />
               </div>
             </div>
           </div>
@@ -2637,31 +2571,41 @@ export default function App() {
         {/* ================================================================= */}
         <div className="hidden landscape:grid landscape:grid-cols-2 landscape:gap-4 flex-1 min-h-0 py-1.5">
           {/* METADE ESQUERDA: INDICAÇÕES DE MANOBRA (MESMA HIERARQUIA DA VERTICAL) */}
-          <div className="flex flex-col items-center justify-center text-center bg-zinc-950/65 border border-zinc-900 rounded-3xl px-3 py-2 min-h-0 gap-1.5">
+          <div
+            className={`flex flex-col items-center justify-center text-center border-2 rounded-3xl px-3 py-2 min-h-0 gap-1.5 ${
+              inv
+                ? 'bg-[#dfe4db] border-zinc-400'
+                : 'bg-zinc-950/65 border-zinc-900'
+            }`}
+          >
             <div className="flex items-center justify-center gap-3.5">
               <div
-                className={`w-32 h-32 rounded-3xl bg-black border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-2.5`}
+                className={`w-32 h-32 rounded-3xl border-[3px] ${corDestaqueBorderCls} flex items-center justify-center shrink-0 p-2.5 ${
+                  inv ? 'bg-[#e7ebe4]' : 'bg-black'
+                }`}
               >
                 <ManeuverArrow
                   tipoManobra={passoAtual?.tipoManobra}
                   modificador={passoAtual?.modificador}
                   saidaRotunda={passoAtual?.saidaRotunda}
                   strokeWidth={4.2}
-                  corDestaqueRotunda={paletaEcraPreto.hex}
-                  className={`w-28 h-28 ${paletaEcraPreto.textCls}`}
+                  corDestaqueRotunda={corDestaqueHex}
+                  className={`w-28 h-28 ${corDestaqueTextCls}`}
                 />
               </div>
 
               <div className="flex flex-col items-start">
                 <span
-                  className={`text-5xl font-black tracking-tight ${paletaEcraPreto.textCls} leading-none`}
+                  className={`text-5xl font-black tracking-tight ${corDestaqueTextCls} leading-none`}
                 >
                   {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
                 </span>
                 {etiquetaSaidaRotunda && (
                   <span
-                    style={{ backgroundColor: paletaEcraPreto.hex }}
-                    className="mt-1.5 text-black text-sm font-black px-2.5 py-0.5 rounded-xl"
+                    style={{ backgroundColor: corDestaqueHex }}
+                    className={`mt-1.5 text-sm font-black px-2.5 py-0.5 rounded-xl ${
+                      inv ? 'text-white' : 'text-black'
+                    }`}
                   >
                     {etiquetaSaidaRotunda}
                   </span>
@@ -2669,13 +2613,21 @@ export default function App() {
               </div>
             </div>
 
-            <div className="text-lg font-black text-white leading-tight line-clamp-1 max-w-full">
+            <div
+              className={`text-lg font-black leading-tight line-clamp-1 max-w-full ${
+                inv ? 'text-zinc-950' : 'text-white'
+              }`}
+            >
               {modoConducaoLivre
                 ? infoViaLivre?.nomeVia || 'Condução Livre Ativa'
                 : passoAtual?.instrucao || 'Seguir o trajeto'}
             </div>
 
-            <div className="text-xs font-bold text-zinc-300 truncate max-w-full">
+            <div
+              className={`text-xs font-extrabold truncate max-w-full ${
+                inv ? 'text-zinc-700' : 'text-zinc-300'
+              }`}
+            >
               {modoConducaoLivre
                 ? `Rumo ${grausParaPontoCardeal(headingGpsGraus)} (${headingGpsGraus}°) • ${kmSessaoLivre.toFixed(1)} km`
                 : passoAtual?.rua || rotaSelecionada?.resumo}
@@ -2683,24 +2635,40 @@ export default function App() {
 
             {passoAtual?.faixas && passoAtual.faixas.length > 1 && (
               <div className="pt-0.5">
-                <LaneGuidanceBar faixas={passoAtual.faixas} corAtivaHex={paletaEcraPreto.hex} />
+                <LaneGuidanceBar faixas={passoAtual.faixas} corAtivaHex={corDestaqueHex} />
               </div>
             )}
           </div>
 
           {/* METADE DIREITA: VELOCÍMETRO GIGANTE + LIMITE & TRIÂNGULO CLICÁVEL POR BAIXO */}
-          <div className="flex flex-col items-center justify-between bg-zinc-950/65 border border-zinc-900 rounded-3xl px-4 py-2.5 min-h-0">
+          <div
+            className={`flex flex-col items-center justify-between border-2 rounded-3xl px-4 py-2.5 min-h-0 ${
+              inv
+                ? 'bg-[#dfe4db] border-zinc-400'
+                : 'bg-zinc-950/65 border-zinc-900'
+            }`}
+          >
             <div
               className={`w-full flex-1 flex items-baseline justify-center gap-2 rounded-2xl border-[3px] px-4 py-1 ${
                 emExcesso
-                  ? 'border-rose-500 bg-rose-950/60 text-rose-400 animate-pulse'
+                  ? inv
+                    ? 'border-rose-700 bg-rose-200 text-rose-900 animate-pulse'
+                    : 'border-rose-500 bg-rose-950/60 text-rose-400 animate-pulse'
+                  : inv
+                  ? 'border-zinc-900 bg-[#e7ebe4] text-zinc-950'
                   : 'border-zinc-700 bg-black text-white'
               }`}
             >
               <span className="text-[84px] font-black tracking-tighter leading-none my-auto">
                 {velocidadeAtualKmh}
               </span>
-              <span className="text-sm font-black uppercase text-zinc-400">KM/H</span>
+              <span
+                className={`text-sm font-black uppercase ${
+                  inv ? 'text-zinc-700' : 'text-zinc-400'
+                }`}
+              >
+                KM/H
+              </span>
             </div>
 
             <div className="w-full flex items-center justify-center gap-4 pt-2 shrink-0">
@@ -2717,14 +2685,22 @@ export default function App() {
                   }}
                   title="Toque para expandir ou recolher os avisos de via/radar"
                   className={`h-16 px-4 rounded-2xl border-[3px] flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
-                    alertaEcraPretoExpandido
+                    inv
+                      ? alertaEcraPretoExpandido
+                        ? 'bg-zinc-950 border-zinc-950 text-amber-300'
+                        : 'bg-amber-300 border-zinc-950 text-zinc-950 animate-pulse'
+                      : alertaEcraPretoExpandido
                       ? 'bg-amber-400 border-white text-black shadow-[0_0_20px_rgba(251,191,36,0.65)]'
                       : 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
                   }`}
                 >
                   <AlertTriangle className="w-8 h-8 stroke-[2.8]" />
                   {totalAlertasOled > 1 && (
-                    <span className="text-xs font-black px-1.5 py-0.5 rounded-full bg-black text-amber-300">
+                    <span
+                      className={`text-xs font-black px-1.5 py-0.5 rounded-full ${
+                        inv ? 'bg-zinc-950 text-amber-300' : 'bg-black text-amber-300'
+                      }`}
+                    >
                       {totalAlertasOled}
                     </span>
                   )}
@@ -2737,25 +2713,39 @@ export default function App() {
         {/* ================================================================= */}
         {/* 3. RODAPÉ COMPACTO: A SEGUIR + DISTÂNCIA / CHEGADA                */}
         {/* ================================================================= */}
-        <div className="border-t border-zinc-900 pt-1.5 flex items-center justify-between gap-2 text-xs shrink-0">
-          <div className="flex items-center gap-1.5 text-zinc-300 min-w-0">
+        <div
+          className={`border-t pt-1.5 flex items-center justify-between gap-2 text-xs shrink-0 ${
+            inv ? 'border-zinc-400' : 'border-zinc-900'
+          }`}
+        >
+          <div
+            className={`flex items-center gap-1.5 min-w-0 ${
+              inv ? 'text-zinc-900' : 'text-zinc-300'
+            }`}
+          >
             <div className="w-4 h-4 shrink-0">
               <ManeuverArrow
                 tipoManobra={proximoPasso?.tipoManobra}
                 modificador={proximoPasso?.modificador}
                 saidaRotunda={proximoPasso?.saidaRotunda}
-                className="w-4 h-4 text-amber-400"
+                className={`w-4 h-4 ${inv ? 'text-zinc-950' : 'text-amber-400'}`}
               />
             </div>
-            <span className="font-bold text-amber-400 shrink-0">A SEGUIR:</span>
-            <span className="truncate">
+            <span className={`font-black shrink-0 ${inv ? 'text-zinc-950' : 'text-amber-400'}`}>
+              A SEGUIR:
+            </span>
+            <span className="truncate font-bold">
               {proximoPasso
                 ? `${proximoPasso.instrucao} (${proximoPasso.rua}) +${proximoPasso.distanciaMetros}m`
                 : 'Destino final'}
             </span>
           </div>
 
-          <div className="font-extrabold text-emerald-400 shrink-0">
+          <div
+            className={`font-black shrink-0 ${
+              inv ? 'text-emerald-900' : 'text-emerald-400'
+            }`}
+          >
             {rotaSelecionada
               ? `${rotaSelecionada.distanciaKm} km • ${horaChegadaPrevista}`
               : 'Condução Livre'}
@@ -3419,7 +3409,6 @@ export default function App() {
       )}
 
       <main className="relative flex-1 h-full w-full z-10">
-        {renderBannerChamadaRecebida()}
         <FreeRideView
           origem={origemRota}
           posicaoMoto={posicaoGpsAtual}
