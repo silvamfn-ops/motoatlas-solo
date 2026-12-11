@@ -205,9 +205,9 @@ export async function avaliarTransitoNaRota(
 
   const todosIncidentes = await consultarIncidentesTomTom(tomtomApiKey, bbox);
 
-  // Filtrar incidentes que estejam realmente sobre ou a menos de 250m da rota
+  // Filtrar apenas incidentes que estejam efetivamente no traçado da rota (<= 65m do eixo da via)
   const incidentesNaRota = todosIncidentes.filter(
-    (inc) => distanciaMinimaARotaMetros(inc.lat, inc.lng, coordenadas) <= 250
+    (inc) => distanciaMinimaARotaMetros(inc.lat, inc.lng, coordenadas) <= 65
   );
 
   const atrasoTotalMin = incidentesNaRota.reduce((acc, inc) => acc + inc.atrasoMin, 0);

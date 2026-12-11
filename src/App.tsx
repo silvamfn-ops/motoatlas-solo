@@ -627,10 +627,37 @@ export default function App() {
       );
     }
 
-    const candidatos = [
+    const temRotaAtiva = Boolean(
+      !modoConducaoLivre &&
+        rotaSelecionada &&
+        rotaSelecionada.coordenadas &&
+        rotaSelecionada.coordenadas.length > 1
+    );
+
+    const candidatosBrutos = [
       ...(rotaSelecionada?.incidentesTransitoRota || []),
       ...incidentesArea,
     ];
+
+    // Deduplicar por ID
+    const mapaUnicos = new Map<string, IncidenteTransito>();
+    for (const item of candidatosBrutos) {
+      if (!mapaUnicos.has(item.id)) {
+        mapaUnicos.set(item.id, item);
+      }
+    }
+
+    // Se houver rota programada (ou nova rota recalculada), restringir estritamente a ocorrências
+    // que estejam sobre o traçado da rota ativa (<= 65 metros do eixo da via), ignorando ruas paralelas!
+    const candidatos = Array.from(mapaUnicos.values()).filter((inc) => {
+      if (!temRotaAtiva || !rotaSelecionada) return true;
+      const distAoEixoRota = distanciaMinimaARotaMetros(
+        inc.lat,
+        inc.lng,
+        rotaSelecionada.coordenadas
+      );
+      return distAoEixoRota <= 65;
+    });
 
     let maisProximo: { incidente: IncidenteTransito; distanciaMetros: number } | null = null;
     for (const inc of candidatos) {
@@ -656,7 +683,7 @@ export default function App() {
         `Alerta de trânsito a ${maisProximo.distanciaMetros} metros na ${inc.via}. ${inc.titulo}. ${inc.descricao}.`
       );
     }
-  }, [posicaoGpsAtual, alertasTransitoAtivos, tomtomKey, appEncerrada, rotaSelecionada, incidentesArea, falarTexto]);
+  }, [posicaoGpsAtual, alertasTransitoAtivos, tomtomKey, appEncerrada, rotaSelecionada, incidentesArea, modoConducaoLivre, falarTexto]);
 
   // Alerta de Pontos Negros ANSR
   useEffect(() => {
@@ -1967,7 +1994,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.6)
+              Guardar (v1.8.7)
             </button>
           </div>
         </form>
@@ -3070,10 +3097,20 @@ export default function App() {
           rotas={rotas}
           rotaAtivaId={rotaSelecionada?.id}
           listaRadares={todosRadaresAtivos}
-          incidentesTransito={[
-            ...(rotaSelecionada?.incidentesTransitoRota || []),
-            ...incidentesArea,
-          ]}
+          incidentesTransito={(() => {
+            const lista = [
+              ...(rotaSelecionada?.incidentesTransitoRota || []),
+              ...incidentesArea,
+            ];
+            const unicos = Array.from(new Map(lista.map((i) => [i.id, i])).values());
+            if (!modoConducaoLivre && rotaSelecionada && rotaSelecionada.coordenadas.length > 1) {
+              return unicos.filter(
+                (inc) =>
+                  distanciaMinimaARotaMetros(inc.lat, inc.lng, rotaSelecionada.coordenadas) <= 65
+              );
+            }
+            return unicos;
+          })()}
           mostrarTransito={alertasTransitoAtivos && Boolean(tomtomKey.trim())}
           onSelectRota={(id) => setRotaManualId(id)}
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
