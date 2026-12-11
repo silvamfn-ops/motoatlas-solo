@@ -17,6 +17,7 @@ interface ManeuverArrowProps {
   className?: string;
   strokeWidth?: number;
   corDestaqueRotunda?: string;
+  invertido?: boolean;
 }
 
 export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
@@ -26,6 +27,7 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
   className = 'w-7 h-7 text-sky-300',
   strokeWidth = 2.5,
   corDestaqueRotunda = '#fbbf24',
+  invertido = false,
 }) => {
   if (tipoManobra === 'arrive') {
     return <Flag className={className} strokeWidth={strokeWidth} />;
@@ -80,7 +82,13 @@ export const ManeuverArrow: React.FC<ManeuverArrowProps> = ({
           </g>
         </svg>
 
-        <span className="absolute inset-0 flex items-center justify-center text-base sm:text-xl font-black text-white drop-shadow-[0_2px_4px_rgba(0,0,0,1)] pointer-events-none">
+        <span
+          className={`absolute inset-0 flex items-center justify-center text-base sm:text-xl font-black pointer-events-none ${
+            invertido
+              ? 'text-zinc-950 drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]'
+              : 'text-white drop-shadow-[0_2px_4px_rgba(0,0,0,1)]'
+          }`}
+        >
           {typeof saidaRotunda === 'number' && saidaRotunda > 0 ? saidaRotunda : 'O'}
         </span>
       </div>
@@ -109,20 +117,28 @@ interface LaneGuidanceBarProps {
   faixas?: FaixaVia[];
   grande?: boolean;
   corAtivaHex?: string;
+  invertido?: boolean;
 }
 
 export const LaneGuidanceBar: React.FC<LaneGuidanceBarProps> = ({
   faixas,
   grande = false,
   corAtivaHex,
+  invertido = false,
 }) => {
   if (!faixas || faixas.length <= 1) return null;
 
   const renderIconeFaixa = (dir: FaixaVia['direcao'], ativa: boolean) => {
-    const cls = `${grande ? 'w-8 h-8' : 'w-4 h-4'} ${
-      ativa ? 'stroke-[3.5]' : 'text-slate-600 stroke-[2]'
+    const cls = `${grande ? 'w-8 h-8' : 'w-5 h-5'} ${
+      ativa
+        ? 'stroke-[3.8]'
+        : invertido
+        ? 'text-zinc-400 stroke-[2.2]'
+        : 'text-slate-500 stroke-[2]'
     }`;
-    const style = ativa && corAtivaHex ? { color: corAtivaHex } : undefined;
+    const style = ativa
+      ? { color: invertido ? '#09090b' : corAtivaHex || '#fde047' }
+      : undefined;
 
     switch (dir) {
       case 'left':
@@ -142,17 +158,25 @@ export const LaneGuidanceBar: React.FC<LaneGuidanceBarProps> = ({
 
   return (
     <div
-      className={`inline-flex items-center divide-x divide-zinc-700 bg-zinc-950 border-2 border-zinc-700 rounded-xl overflow-hidden ${
-        grande ? 'px-2.5 py-1.5' : 'px-1 py-0.5'
-      }`}
+      className={`inline-flex items-center border-2 rounded-xl overflow-hidden ${
+        invertido
+          ? 'divide-x-2 divide-zinc-400 bg-[#e7ebe4] border-zinc-900 shadow-sm'
+          : 'divide-x divide-zinc-700 bg-zinc-950 border-zinc-700'
+      } ${grande ? 'px-2.5 py-1.5' : 'px-1.5 py-1'}`}
       title="Antevisão de Faixas (Lane Guidance)"
     >
       {faixas.map((f, idx) => (
         <div
           key={idx}
           className={`flex items-center justify-center ${
-            grande ? 'px-3.5 py-1' : 'px-2 py-0.5'
-          } ${f.ativa ? 'bg-white/10' : ''}`}
+            grande ? 'px-3.5 py-1' : 'px-2.5 py-0.5'
+          } ${
+            f.ativa
+              ? invertido
+                ? 'bg-amber-300/70'
+                : 'bg-white/10'
+              : ''
+          }`}
         >
           {renderIconeFaixa(f.direcao, f.ativa)}
         </div>

@@ -2133,7 +2133,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.9.2)
+              Guardar (v1.9.3)
             </button>
           </div>
         </form>
@@ -2521,6 +2521,7 @@ export default function App() {
                 saidaRotunda={passoAtual?.saidaRotunda}
                 strokeWidth={4.2}
                 corDestaqueRotunda={corDestaqueHex}
+                invertido={inv}
                 className={`w-36 h-36 ${corDestaqueTextCls}`}
               />
             </div>
@@ -2558,7 +2559,7 @@ export default function App() {
                   : passoAtual?.rua || rotaSelecionada?.resumo}
               </div>
               <div className="pt-1">
-                <LaneGuidanceBar faixas={passoAtual?.faixas} grande corAtivaHex={corDestaqueHex} />
+                <LaneGuidanceBar faixas={passoAtual?.faixas} grande corAtivaHex={corDestaqueHex} invertido={inv} />
               </div>
             </div>
           </div>
@@ -2590,6 +2591,7 @@ export default function App() {
                   saidaRotunda={passoAtual?.saidaRotunda}
                   strokeWidth={4.2}
                   corDestaqueRotunda={corDestaqueHex}
+                  invertido={inv}
                   className={`w-28 h-28 ${corDestaqueTextCls}`}
                 />
               </div>
@@ -2635,7 +2637,7 @@ export default function App() {
 
             {passoAtual?.faixas && passoAtual.faixas.length > 1 && (
               <div className="pt-0.5">
-                <LaneGuidanceBar faixas={passoAtual.faixas} corAtivaHex={corDestaqueHex} />
+                <LaneGuidanceBar faixas={passoAtual.faixas} corAtivaHex={corDestaqueHex} invertido={inv} />
               </div>
             )}
           </div>
@@ -2728,6 +2730,9 @@ export default function App() {
                 tipoManobra={proximoPasso?.tipoManobra}
                 modificador={proximoPasso?.modificador}
                 saidaRotunda={proximoPasso?.saidaRotunda}
+                strokeWidth={inv ? 3.2 : 2.5}
+                corDestaqueRotunda={inv ? '#09090b' : '#fbbf24'}
+                invertido={inv}
                 className={`w-4 h-4 ${inv ? 'text-zinc-950' : 'text-amber-400'}`}
               />
             </div>

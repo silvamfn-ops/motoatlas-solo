@@ -1,8 +1,8 @@
-# MotoAtlas Solo Premium (v1.9.2)
+# MotoAtlas Solo Premium (v1.9.3)
 
 Cockpit GPS completo para motociclistas com navegação ponto-a-ponto, **Modo Condução Livre**, **Copiloto IA (Gemini)**, **Trânsito em Tempo Real (TomTom Live)** e **Ecrã Preto OLED de Alto Contraste**.
 
-## Funcionalidades Incluídas (v1.9.2)
+## Funcionalidades Incluídas (v1.9.3)
 - **Trânsito, Acidentes & Cortes de Estrada em Tempo Real (TomTom Live):** Deteção de incidentes na rota e num raio de 12 km, cálculo de atrasos no Copiloto IA, marcadores no mapa (`⛔`, `💥`, `🚦`, `🚧`), botão rápido no mapa e alertas por voz.
 - **Voz Sincronizada & Seletor de Voz Portuguesa:** Avisos turn-by-turn sincronizados aos 300 m / 500 m e 65 m, com escolha da voz portuguesa instalada e botão de teste nas Definições.
 - **Ecrã Preto OLED Personalizável:** Sinais e rotundas em negrito extra-forte com escolha de cores néon/primárias (Amarelo, Verde, Azul Claro, Branco, Laranja) e leitura ampliada da velocidade e limite máximo da via.
