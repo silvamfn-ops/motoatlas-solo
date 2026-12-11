@@ -160,6 +160,7 @@ export default function App() {
   const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
   const [modoMinimalistaPreto, setModoMinimalistaPreto] = useState<boolean>(false);
   const [alertaEcraPretoExpandido, setAlertaEcraPretoExpandido] = useState<boolean>(false);
+  const [alertaCockpitExpandido, setAlertaCockpitExpandido] = useState<boolean>(false);
 
   const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
     try {
@@ -1136,11 +1137,27 @@ export default function App() {
     return melhor;
   }, [posicaoGpsAtual, alertasRadaresAtivos, alertasPontosNegrosAtivos, todosRadaresAtivos]);
 
+  const assinaturaAlertaAtivo = useMemo(() => {
+    const parts: string[] = [];
+    if (incidenteProximo) parts.push(`inc_${incidenteProximo.incidente.id}`);
+    if (radarProximo) parts.push(`rad_${radarProximo.radar.id}`);
+    if (pontoNegroProximo) parts.push(`pn_${pontoNegroProximo.ponto.id}`);
+    return parts.join('|');
+  }, [incidenteProximo, radarProximo, pontoNegroProximo]);
+
   useEffect(() => {
-    if (!radarProximo && !incidenteProximo && !pontoNegroProximo) {
+    if (!assinaturaAlertaAtivo) {
       setAlertaEcraPretoExpandido(false);
+      setAlertaCockpitExpandido(false);
+      return;
     }
-  }, [radarProximo, incidenteProximo, pontoNegroProximo]);
+    // Quando surge um novo aviso durante a condução, destaca durante 6 segundos e depois recolhe automaticamente
+    setAlertaCockpitExpandido(true);
+    const timer = setTimeout(() => {
+      setAlertaCockpitExpandido(false);
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [assinaturaAlertaAtivo]);
 
   const paletaEcraPreto = useMemo(() => {
     switch (corEcraPreto) {
@@ -1950,7 +1967,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.5)
+              Guardar (v1.8.6)
             </button>
           </div>
         </form>
@@ -2474,55 +2491,120 @@ export default function App() {
             </div>
           )}
 
-          {radarProximo && (
-            <div
-              className={`mx-2.5 mt-2 border-2 rounded-2xl p-2 flex items-center gap-2 shrink-0 ${
-                emExcesso
-                  ? 'bg-rose-950 border-rose-500 animate-pulse'
-                  : 'bg-amber-950/90 border-amber-400'
-              }`}
-            >
-              <Camera className="w-5 h-5 text-amber-300 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-black uppercase text-amber-300 truncate">
-                  📷 RADAR ({radarProximo.radar.via}) • {radarProximo.distanciaMetros} m • {radarProximo.radar.limiteKmh} KM/H
-                </div>
-                <div className="text-[11px] font-medium text-white truncate">
-                  {radarProximo.radar.local}
-                </div>
-              </div>
-            </div>
-          )}
+          {(() => {
+            const totalAlertasCockpit =
+              (radarProximo ? 1 : 0) +
+              (incidenteProximo ? 1 : 0) +
+              (pontoNegroProximo ? 1 : 0);
 
-          {incidenteProximo && (
-          <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="text-2xl shrink-0">🚧</span>
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-black uppercase text-orange-300">
-                  {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
-                </div>
-                <div className="text-xs text-white truncate">
-                  {incidenteProximo.incidente.descricao}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+            if (totalAlertasCockpit === 0) return null;
 
-        {pontoNegroProximo && (
-            <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2 flex items-center gap-2 animate-pulse shrink-0">
-              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-black uppercase text-rose-300 truncate">
-                  ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • {pontoNegroProximo.distanciaMetros} m
-                </div>
-                <div className="text-[11px] font-medium text-white truncate">
-                  {pontoNegroProximo.ponto.riscoMotociclistas}
-                </div>
+            const resumoCurto = incidenteProximo
+              ? `${incidenteProximo.incidente.titulo} • ${incidenteProximo.distanciaMetros} m`
+              : radarProximo
+              ? `Radar ${radarProximo.radar.limiteKmh} km/h • ${radarProximo.distanciaMetros} m`
+              : pontoNegroProximo
+              ? `Ponto Negro ANSR • ${pontoNegroProximo.distanciaMetros} m`
+              : 'Aviso ativo';
+
+            return (
+              <div className="mx-2.5 mt-1.5 shrink-0">
+                {!alertaCockpitExpandido ? (
+                  <button
+                    type="button"
+                    onClick={() => setAlertaCockpitExpandido(true)}
+                    title="Toque para expandir o aviso"
+                    className="w-full bg-amber-500/20 hover:bg-amber-500/30 border-2 border-amber-400 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 animate-pulse transition-all"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 stroke-[2.6]" />
+                      <span className="text-xs font-black uppercase text-amber-200 truncate">
+                        {resumoCurto}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {totalAlertasCockpit > 1 && (
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-amber-400 text-black">
+                          +{totalAlertasCockpit - 1}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-extrabold uppercase text-amber-300">
+                        Ver
+                      </span>
+                    </div>
+                  </button>
+                ) : (
+                  <div
+                    onClick={() => setAlertaCockpitExpandido(false)}
+                    className="space-y-1.5 cursor-pointer"
+                  >
+                    {incidenteProximo && (
+                      <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-xl shrink-0">🚧</span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-black uppercase text-orange-300 truncate">
+                              {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
+                            </div>
+                            <div className="text-[11px] text-white truncate">
+                              {incidenteProximo.incidente.descricao}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-black uppercase text-orange-300 shrink-0">
+                          Recolher ✕
+                        </span>
+                      </div>
+                    )}
+
+                    {radarProximo && (
+                      <div
+                        className={`border-2 rounded-2xl px-3 py-2 flex items-center justify-between gap-2 ${
+                          emExcesso
+                            ? 'bg-rose-950 border-rose-500'
+                            : 'bg-amber-950/95 border-amber-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Camera className="w-5 h-5 text-amber-300 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-black uppercase text-amber-300 truncate">
+                              📷 RADAR ({radarProximo.radar.via}) • {radarProximo.distanciaMetros} m • {radarProximo.radar.limiteKmh} KM/H
+                            </div>
+                            <div className="text-[11px] text-white truncate">
+                              {radarProximo.radar.local}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-black uppercase text-amber-300 shrink-0">
+                          Recolher ✕
+                        </span>
+                      </div>
+                    )}
+
+                    {pontoNegroProximo && (
+                      <div className="bg-rose-950/95 border-2 border-rose-500 rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-black uppercase text-rose-300 truncate">
+                              ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • {pontoNegroProximo.distanciaMetros} m
+                            </div>
+                            <div className="text-[11px] text-white truncate">
+                              {pontoNegroProximo.ponto.riscoMotociclistas}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-black uppercase text-rose-300 shrink-0">
+                          Recolher ✕
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {modoConducaoLivre ? (
             <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">

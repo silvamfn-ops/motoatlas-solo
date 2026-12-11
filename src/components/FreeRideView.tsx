@@ -267,9 +267,30 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       map.invalidateSize();
       const currentZoom = Number.isFinite(map.getZoom()) ? map.getZoom() : 16;
       const targetZoom = Math.max(currentZoom, 16);
-      map.setView([posicaoMoto.lat, posicaoMoto.lng], targetZoom, { animate: false });
+
+      // Deslocar o centro do mapa ~22% para a frente da mota (look-ahead),
+      // colocando o ícone da mota no terço inferior do visor para antever muito mais rota!
+      const size = map.getSize();
+      const offsetPx = Math.round(size.y * 0.22);
+      const motoPoint = map.project([posicaoMoto.lat, posicaoMoto.lng], targetZoom);
+
+      if (modoHeadingUp) {
+        // Como o contentor gira -safeHeading°, a direção "para cima" no ecrã corresponde ao azimute safeHeading°
+        const rad = (safeHeading * Math.PI) / 180;
+        const aheadPoint = L.point(
+          motoPoint.x + Math.sin(rad) * offsetPx,
+          motoPoint.y - Math.cos(rad) * offsetPx
+        );
+        const aheadLatLng = map.unproject(aheadPoint, targetZoom);
+        map.setView(aheadLatLng, targetZoom, { animate: false });
+      } else {
+        // Em modo Norte-Cima, desloca o centro para Norte (y - offsetPx)
+        const aheadPoint = L.point(motoPoint.x, motoPoint.y - offsetPx);
+        const aheadLatLng = map.unproject(aheadPoint, targetZoom);
+        map.setView(aheadLatLng, targetZoom, { animate: false });
+      }
     }
-  }, [posicaoMoto, headingGraus, seguirMoto]);
+  }, [posicaoMoto, headingGraus, seguirMoto, modoHeadingUp, safeHeading]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
