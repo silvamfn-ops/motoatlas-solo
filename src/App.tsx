@@ -24,6 +24,7 @@ import {
   Layers,
   ShieldAlert,
   AlertOctagon,
+  AlertTriangle,
   RefreshCw,
   Trash2,
   Compass,
@@ -158,6 +159,7 @@ export default function App() {
 
   const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
   const [modoMinimalistaPreto, setModoMinimalistaPreto] = useState<boolean>(false);
+  const [alertaEcraPretoExpandido, setAlertaEcraPretoExpandido] = useState<boolean>(false);
 
   const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
     try {
@@ -1942,7 +1944,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.1)
+              Guardar (v1.8.2)
             </button>
           </div>
         </form>
@@ -2023,6 +2025,12 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (!radarProximo && !incidenteProximo && !pontoNegroProximo) {
+      setAlertaEcraPretoExpandido(false);
+    }
+  }, [radarProximo, incidenteProximo, pontoNegroProximo]);
+
   // ============================================================================
   // ECRÃ 4A: MODO MINIMALISTA TURN-BY-TURN SOBRE FUNDO COMPLETAMENTE PRETO (#000000)
   // ============================================================================
@@ -2034,111 +2042,177 @@ export default function App() {
         onClick={() => setModoMinimalistaPreto(false)}
         className="fixed inset-0 z-[5000] bg-black text-white p-4 sm:p-6 flex flex-col justify-between select-none cursor-pointer"
       >
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
-              <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-400 truncate">
-                {modoConducaoLivre ? infoViaLivre?.nomeVia || 'Condução Livre' : destino?.nome}
-              </span>
-            </div>
+        {(() => {
+          const totalAlertasOled =
+            (radarProximo ? 1 : 0) +
+            (incidenteProximo ? 1 : 0) +
+            (pontoNegroProximo ? 1 : 0);
 
-            <div className="flex items-center gap-2.5">
-              {altitudeGpsMetros !== null && (
-                <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl border border-zinc-800 text-xs font-bold text-zinc-300">
-                  <Mountain className="w-3.5 h-3.5 text-sky-400" />
-                  <span>{altitudeGpsMetros}m</span>
+          return (
+            <div className="space-y-2.5">
+              {/* Linha superior: Destino/Via + Botão Cockpit + Mapa */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
+                  <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-400 truncate">
+                    {modoConducaoLivre ? infoViaLivre?.nomeVia || 'Condução Livre' : destino?.nome}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {altitudeGpsMetros !== null && (
+                    <div className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-zinc-800 text-xs font-bold text-zinc-300">
+                      <Mountain className="w-3.5 h-3.5 text-sky-400" />
+                      <span>{altitudeGpsMetros}m</span>
+                    </div>
+                  )}
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModoMinimalistaPreto(false);
+                    }}
+                    className="h-10 px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-extrabold text-zinc-200 flex items-center gap-1.5"
+                  >
+                    <Layers className="w-4 h-4 text-sky-400" />
+                    <span>Cockpit + Mapa</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Barra de Progresso Visual da Viagem */}
+              <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500"
+                  style={{ width: `${percentagemConcluida}%` }}
+                />
+              </div>
+
+              {/* Bloco de Velocidade Principal Extra-Grande + Limite + Triângulo de Aviso Discreto */}
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div
+                  className={`flex items-baseline gap-2 px-4 py-2 rounded-2xl border-[3px] ${
+                    emExcesso
+                      ? 'border-rose-500 bg-rose-950/60 text-rose-400 animate-pulse'
+                      : 'border-zinc-700 bg-zinc-950 text-white'
+                  }`}
+                >
+                  <span className="text-5xl sm:text-6xl font-black tracking-tight leading-none">
+                    {velocidadeAtualKmh}
+                  </span>
+                  <span className="text-xs sm:text-sm font-black uppercase text-zinc-400">
+                    KM/H
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {/* Triângulo Amarelo com Ponto de Exclamação (só aparece se existir aviso ativo) */}
+                  {totalAlertasOled > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAlertaEcraPretoExpandido((prev) => !prev);
+                      }}
+                      title="Toque para expandir ou recolher os avisos de via/radar"
+                      className={`relative h-14 px-3.5 rounded-2xl border-[3px] flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                        alertaEcraPretoExpandido
+                          ? 'bg-amber-400 border-white text-black shadow-[0_0_20px_rgba(251,191,36,0.65)]'
+                          : 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
+                      }`}
+                    >
+                      <AlertTriangle className="w-8 h-8 stroke-[2.8]" />
+                      {totalAlertasOled > 1 && (
+                        <span className="text-xs font-black px-1.5 py-0.5 rounded-full bg-black text-amber-300">
+                          {totalAlertasOled}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Sinal de Limite de Velocidade Ampliado */}
+                  <div className="w-15 h-15 sm:w-16 sm:h-16 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-lg shrink-0">
+                    <span className="text-xl sm:text-2xl font-black text-black leading-none">
+                      {limiteVia}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Cartão Expansível de Avisos (só abre quando o motociclista clica no triângulo amarelo) */}
+              {totalAlertasOled > 0 && alertaEcraPretoExpandido && (
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAlertaEcraPretoExpandido(false);
+                  }}
+                  className="space-y-2 pt-1 cursor-pointer"
+                >
+                  {incidenteProximo && (
+                    <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-2xl shrink-0">🚧</span>
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-black uppercase text-orange-300">
+                            {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
+                          </div>
+                          <div className="text-xs text-white truncate">
+                            {incidenteProximo.incidente.descricao}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-black uppercase text-orange-300 shrink-0">
+                        Fechar ✕
+                      </span>
+                    </div>
+                  )}
+
+                  {radarProximo && (
+                    <div
+                      className={`border-2 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 ${
+                        emExcesso
+                          ? 'bg-rose-950 border-rose-500'
+                          : 'bg-amber-950/90 border-amber-400'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Camera className="w-7 h-7 text-amber-300 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-black uppercase text-amber-300">
+                            📷 RADAR ({radarProximo.radar.via}) • A {radarProximo.distanciaMetros} m • LIMITE {radarProximo.radar.limiteKmh} KM/H
+                          </div>
+                          <div className="text-xs text-white truncate">{radarProximo.radar.local}</div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-black uppercase text-amber-300 shrink-0">
+                        Fechar ✕
+                      </span>
+                    </div>
+                  )}
+
+                  {pontoNegroProximo && (
+                    <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ShieldAlert className="w-7 h-7 text-rose-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-black uppercase text-rose-300">
+                            ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • A {pontoNegroProximo.distanciaMetros} m
+                          </div>
+                          <div className="text-xs text-white truncate">
+                            {pontoNegroProximo.ponto.zona} — {pontoNegroProximo.ponto.riscoMotociclistas}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-black uppercase text-rose-300 shrink-0">
+                        Fechar ✕
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
-
-              <div
-                className={`px-3.5 py-1.5 rounded-2xl border-2 text-center ${
-                  emExcesso
-                    ? 'border-rose-500 bg-rose-950/50 text-rose-400 animate-pulse'
-                    : 'border-zinc-700 bg-zinc-950 text-white'
-                }`}
-              >
-                <span className="text-2xl sm:text-3xl font-black leading-none">{velocidadeAtualKmh}</span>
-                <span className="text-xs font-extrabold text-zinc-400 ml-1">KM/H</span>
-              </div>
-
-              <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-lg shrink-0">
-                <span className="text-lg sm:text-xl font-black text-black leading-none">{limiteVia}</span>
-              </div>
-
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setModoMinimalistaPreto(false);
-                }}
-                className="h-10 px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-extrabold text-zinc-200 flex items-center gap-1.5"
-              >
-                <Layers className="w-4 h-4 text-sky-400" />
-                <span>Cockpit + Mapa</span>
-              </button>
             </div>
-          </div>
-
-          {/* Barra de Progresso Visual da Viagem */}
-          <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500"
-              style={{ width: `${percentagemConcluida}%` }}
-            />
-          </div>
-        </div>
-
-        {radarProximo && (
-          <div
-            className={`border-2 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 ${
-              emExcesso
-                ? 'bg-rose-950 border-rose-500 animate-pulse'
-                : 'bg-amber-950/90 border-amber-400'
-            }`}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <Camera className="w-7 h-7 text-amber-300 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-black uppercase text-amber-300">
-                  📷 RADAR ({radarProximo.radar.via}) • A {radarProximo.distanciaMetros} m • LIMITE {radarProximo.radar.limiteKmh} KM/H
-                </div>
-                <div className="text-xs text-white truncate">{radarProximo.radar.local}</div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {incidenteProximo && (
-          <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="text-2xl shrink-0">🚧</span>
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-black uppercase text-orange-300">
-                  {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
-                </div>
-                <div className="text-xs text-white truncate">
-                  {incidenteProximo.incidente.descricao}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {pontoNegroProximo && (
-          <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
-            <div className="flex items-center gap-3 min-w-0">
-              <ShieldAlert className="w-7 h-7 text-rose-400 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-black uppercase text-rose-300">
-                  ⚠️ PONTO NEGRO ANSR ({pontoNegroProximo.ponto.via}) • A {pontoNegroProximo.distanciaMetros} m
-                </div>
-                <div className="text-xs text-white truncate">
-                  {pontoNegroProximo.ponto.zona} — {pontoNegroProximo.ponto.riscoMotociclistas}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10 my-auto">
           <div
@@ -2396,38 +2470,40 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Velocímetro GPS & Limite Real da Via */}
-              <div className="grid grid-cols-2 gap-2">
+              {/* Velocímetro GPS Ampliado & Limite Real da Via */}
+              <div className="grid grid-cols-5 gap-2">
                 <div
-                  className={`rounded-2xl p-2 border-2 flex flex-col items-center justify-center ${
+                  className={`col-span-3 rounded-2xl px-3 py-2 border-2 flex items-center justify-between ${
                     emExcesso
                       ? 'bg-rose-950/90 border-rose-500 animate-pulse'
-                      : 'bg-slate-950/90 border-slate-700'
+                      : 'bg-slate-950/95 border-emerald-400/70'
                   }`}
                 >
-                  <div
-                    className={`w-14 h-14 rounded-full border-4 flex flex-col items-center justify-center ${
-                      emExcesso ? 'border-rose-500 text-rose-300' : 'border-emerald-400 text-white'
-                    }`}
-                  >
-                    <span className="text-xl font-black leading-none">
-                      {velocidadeAtualKmh}
-                    </span>
-                    <span className="text-[8px] font-bold text-slate-400">KM/H</span>
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Velocidade GPS
+                    </div>
+                    <div className="flex items-baseline gap-1 mt-0.5">
+                      <span
+                        className={`text-4xl sm:text-5xl font-black leading-none tracking-tight ${
+                          emExcesso ? 'text-rose-300' : 'text-white'
+                        }`}
+                      >
+                        {velocidadeAtualKmh}
+                      </span>
+                      <span className="text-xs font-extrabold text-slate-400">KM/H</span>
+                    </div>
                   </div>
-                  <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
-                    Velocidade GPS
-                  </span>
                 </div>
 
-                <div className="bg-slate-950/90 border-2 border-slate-700 rounded-2xl p-2 flex flex-col items-center justify-center">
-                  <div className="w-14 h-14 rounded-full bg-white border-[4px] border-rose-600 flex items-center justify-center shadow-md">
+                <div className="col-span-2 bg-slate-950/95 border-2 border-slate-700 rounded-2xl p-2 flex flex-col items-center justify-center">
+                  <div className="w-14 h-14 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-md">
                     <span className="text-xl font-black text-slate-950 leading-none">
                       {limiteVia}
                     </span>
                   </div>
                   <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
-                    {radarProximo ? 'Radar Ativo' : `Limite Via (+${excessoVelocidade})`}
+                    {radarProximo ? 'Radar' : `Limite (+${excessoVelocidade})`}
                   </span>
                 </div>
               </div>
@@ -2563,37 +2639,39 @@ export default function App() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-5 gap-2">
                 <div
-                  className={`rounded-2xl p-2 border-2 flex flex-col items-center justify-center ${
+                  className={`col-span-3 rounded-2xl px-3 py-2 border-2 flex items-center justify-between ${
                     emExcesso
                       ? 'bg-rose-950/90 border-rose-500 animate-pulse'
-                      : 'bg-slate-950/90 border-slate-700'
+                      : 'bg-slate-950/95 border-sky-400/70'
                   }`}
                 >
-                  <div
-                    className={`w-12 h-12 rounded-full border-4 flex flex-col items-center justify-center ${
-                      emExcesso ? 'border-rose-500 text-rose-300' : 'border-sky-400 text-white'
-                    }`}
-                  >
-                    <span className="text-lg font-extrabold leading-none">
-                      {velocidadeAtualKmh}
-                    </span>
-                    <span className="text-[8px] font-bold text-slate-400">KM/H</span>
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Velocidade GPS
+                    </div>
+                    <div className="flex items-baseline gap-1 mt-0.5">
+                      <span
+                        className={`text-4xl sm:text-5xl font-black leading-none tracking-tight ${
+                          emExcesso ? 'text-rose-300' : 'text-white'
+                        }`}
+                      >
+                        {velocidadeAtualKmh}
+                      </span>
+                      <span className="text-xs font-extrabold text-slate-400">KM/H</span>
+                    </div>
                   </div>
-                  <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
-                    Velocidade GPS
-                  </span>
                 </div>
 
-                <div className="bg-slate-950/90 border-2 border-slate-700 rounded-2xl p-2 flex flex-col items-center justify-center">
-                  <div className="w-12 h-12 rounded-full bg-white border-[4px] border-rose-600 flex items-center justify-center shadow-md">
-                    <span className="text-lg font-black text-slate-950 leading-none">
+                <div className="col-span-2 bg-slate-950/95 border-2 border-slate-700 rounded-2xl p-2 flex flex-col items-center justify-center">
+                  <div className="w-14 h-14 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-md">
+                    <span className="text-xl font-black text-slate-950 leading-none">
                       {limiteVia}
                     </span>
                   </div>
                   <span className="text-[10px] font-extrabold uppercase text-slate-400 mt-1">
-                    {radarProximo ? 'Radar Ativo' : `Limite (+${excessoVelocidade})`}
+                    {radarProximo ? 'Radar' : `Limite (+${excessoVelocidade})`}
                   </span>
                 </div>
               </div>
