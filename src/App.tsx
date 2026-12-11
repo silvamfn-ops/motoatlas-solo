@@ -36,6 +36,7 @@ import {
   Mountain,
   Radio,
   Wrench,
+  Sparkles,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -2202,7 +2203,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.9.4)
+              Guardar (v1.9.5)
             </button>
           </div>
         </form>
