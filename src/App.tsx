@@ -66,7 +66,7 @@ import {
 import { MARCAS_MOTA } from './data/marcasMota';
 import {
   converterGPXParaRotaCompleta,
-  parseGPXParaRota,
+  importarFicheiroTrilho,
   RotaGPXSalva,
 } from './services/gpxService';
 import { ParagemRota, procurarParagensNaRota } from './services/poiRouteService';
@@ -985,17 +985,17 @@ export default function App() {
   const handleImportarFicheiroGPX = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result || '');
-      const parsed = parseGPXParaRota(text, file.name);
-      if (!parsed) {
-        alert('Ficheiro GPX inválido ou sem coordenadas de trilho.');
-        return;
-      }
-      setRotasGpxSalvas((prev) => [parsed, ...prev]);
-    };
-    reader.readAsText(file);
+    importarFicheiroTrilho(file)
+      .then((parsed) => {
+        if (!parsed) {
+          alert('Ficheiro GPX / KMZ / KML inválido ou sem coordenadas de trilho.');
+          return;
+        }
+        setRotasGpxSalvas((prev) => [parsed, ...prev]);
+      })
+      .catch(() => {
+        alert('Não foi possível ler o ficheiro GPX / KMZ / KML.');
+      });
     e.target.value = '';
   };
 
@@ -1565,14 +1565,14 @@ export default function App() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
                   <Compass className="w-4 h-4 text-sky-400" />
-                  <span>Trilhos GPX ({rotasGpxSalvas.length})</span>
+                  <span>Trilhos GPX / KMZ ({rotasGpxSalvas.length})</span>
                 </span>
                 <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs px-3 py-2 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[42px] active:scale-95 transition-transform">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Importar .GPX</span>
+                  <span>Importar GPX / KMZ</span>
                   <input
                     type="file"
-                    accept=".gpx,application/gpx+xml"
+                    accept=".gpx,.kmz,.kml,application/gpx+xml,application/vnd.google-earth.kmz,application/vnd.google-earth.kml+xml"
                     onChange={handleImportarFicheiroGPX}
                     className="hidden"
                   />
@@ -1994,7 +1994,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.7)
+              Guardar (v1.8.8)
             </button>
           </div>
         </form>
