@@ -2130,7 +2130,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.10)
+              Guardar (v1.8.11)
             </button>
           </div>
         </form>
@@ -2389,15 +2389,15 @@ export default function App() {
           {/* Bloco Central de Manobra (Seta + Metros + Instrução + Rua + Faixas) */}
           <div className="flex flex-col items-center justify-center gap-3 my-auto">
             <div
-              className={`w-32 h-32 rounded-3xl bg-zinc-950 border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-3 shadow-[0_0_25px_rgba(255,255,255,0.08)]`}
+              className={`w-44 h-44 rounded-3xl bg-zinc-950 border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-3 shadow-[0_0_28px_rgba(255,255,255,0.1)]`}
             >
               <ManeuverArrow
                 tipoManobra={passoAtual?.tipoManobra}
                 modificador={passoAtual?.modificador}
                 saidaRotunda={passoAtual?.saidaRotunda}
-                strokeWidth={3.8}
+                strokeWidth={4.2}
                 corDestaqueRotunda={paletaEcraPreto.hex}
-                className={`w-24 h-24 ${paletaEcraPreto.textCls}`}
+                className={`w-36 h-36 ${paletaEcraPreto.textCls}`}
               />
             </div>
 
@@ -2444,15 +2444,15 @@ export default function App() {
           <div className="flex flex-col items-center justify-center text-center bg-zinc-950/65 border border-zinc-900 rounded-3xl px-3 py-2 min-h-0 gap-1.5">
             <div className="flex items-center justify-center gap-3.5">
               <div
-                className={`w-24 h-24 rounded-2xl bg-black border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-2`}
+                className={`w-32 h-32 rounded-3xl bg-black border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-2.5`}
               >
                 <ManeuverArrow
                   tipoManobra={passoAtual?.tipoManobra}
                   modificador={passoAtual?.modificador}
                   saidaRotunda={passoAtual?.saidaRotunda}
-                  strokeWidth={3.8}
+                  strokeWidth={4.2}
                   corDestaqueRotunda={paletaEcraPreto.hex}
-                  className={`w-20 h-20 ${paletaEcraPreto.textCls}`}
+                  className={`w-28 h-28 ${paletaEcraPreto.textCls}`}
                 />
               </div>
 
