@@ -1292,7 +1292,7 @@ export default function App() {
         <div className="w-full max-w-lg bg-slate-900 border-2 border-emerald-400/70 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <MotoBrandLogo marcaId={marcaMotaId} size="md" />
+              <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
               <div className="min-w-0">
                 <div className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
                   Resumo Pós-Viagem Concluída
@@ -2130,7 +2130,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.9)
+              Guardar (v1.8.10)
             </button>
           </div>
         </form>
