@@ -161,6 +161,10 @@ export default function App() {
   const [modoMinimalistaPreto, setModoMinimalistaPreto] = useState<boolean>(false);
   const [alertaEcraPretoExpandido, setAlertaEcraPretoExpandido] = useState<boolean>(false);
   const [alertaCockpitExpandido, setAlertaCockpitExpandido] = useState<boolean>(false);
+  const [resumoPosViagem, setResumoPosViagem] = useState<{
+    viagem: ViagemGravada;
+    encerrarDepois: boolean;
+  } | null>(null);
 
   const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
     try {
@@ -866,7 +870,10 @@ export default function App() {
     falarTexto('Modo condução livre ativado. Radares, pontos negros e limites de velocidade ativos.');
   };
 
-  const finalizarEGuardarTelemetria = () => {
+  const finalizarEGuardarTelemetria = (
+    mostrarResumo = true,
+    encerrarDepois = false
+  ): ViagemGravada | null => {
     const nomePasseio =
       destino?.nome ||
       (modoConducaoLivre
@@ -879,8 +886,12 @@ export default function App() {
     );
     if (viagem && viagem.distanciaKm >= 0.2) {
       setViagensGravadas((prev) => [viagem, ...prev].slice(0, 20));
+      if (mostrarResumo) {
+        setResumoPosViagem({ viagem, encerrarDepois });
+      }
     }
     pontosGravacaoRef.current = [];
+    return viagem && viagem.distanciaKm >= 0.2 ? viagem : null;
   };
 
   const handleMarcarRadarPessoal = () => {
@@ -899,11 +910,8 @@ export default function App() {
     falarTexto(`Radar ou ponto de atenção gravado nesta posição com limite ${limiteVia}.`);
   };
 
-  const handleEncerrarApp = async () => {
+  const concluirEncerramentoApp = async () => {
     try {
-      if (emNavegacao || modoConducaoLivre) {
-        finalizarEGuardarTelemetria();
-      }
       if (watchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -931,8 +939,22 @@ export default function App() {
       setVelocidadeAtualKmh(0);
       setPontoNegroProximo(null);
       setRadarProximo(null);
+      setResumoPosViagem(null);
       setAppEncerrada(true);
     }
+  };
+
+  const handleEncerrarApp = async () => {
+    if (emNavegacao || modoConducaoLivre) {
+      const viagem = finalizarEGuardarTelemetria(true, true);
+      if (viagem) {
+        setEmNavegacao(false);
+        setModoConducaoLivre(false);
+        setModoMinimalistaPreto(false);
+        return;
+      }
+    }
+    await concluirEncerramentoApp();
   };
 
   const alternarModoMotaLandscape = async () => {
@@ -1243,6 +1265,120 @@ export default function App() {
   // ============================================================================
   // ECRÃ DE STAND-BY
   // ============================================================================
+  // ============================================================================
+  // MODAL DE RESUMO PÓS-VIAGEM (DISTÂNCIA, TEMPO, VELOCIDADE, ALTITUDE & GPX)
+  // ============================================================================
+  if (resumoPosViagem) {
+    const { viagem, encerrarDepois } = resumoPosViagem;
+    const horas = Math.floor(viagem.duracaoMin / 60);
+    const mins = viagem.duracaoMin % 60;
+    const duracaoFormatada = horas > 0 ? `${horas}h ${mins}m` : `${mins} min`;
+
+    const fecharResumo = async () => {
+      setResumoPosViagem(null);
+      if (encerrarDepois) {
+        await concluirEncerramentoApp();
+      }
+    };
+
+    const exportarELimparResumo = async () => {
+      descarregarFicheiroGPX(viagem);
+      setViagensGravadas((prev) => prev.filter((item) => item.id !== viagem.id));
+      await fecharResumo();
+    };
+
+    return (
+      <div className="fixed inset-0 z-[6000] bg-slate-950/95 backdrop-blur-md text-white p-4 sm:p-6 flex items-center justify-center overflow-y-auto select-none">
+        <div className="w-full max-w-lg bg-slate-900 border-2 border-emerald-400/70 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <MotoBrandLogo marcaId={marcaMotaId} size="md" />
+              <div className="min-w-0">
+                <div className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                  Resumo Pós-Viagem Concluída
+                </div>
+                <h2 className="text-base sm:text-lg font-black text-white truncate">
+                  {viagem.nome}
+                </h2>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={fecharResumo}
+              className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center text-slate-300 shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Distância Percorrida
+              </div>
+              <div className="text-3xl sm:text-4xl font-black text-emerald-400 mt-1">
+                {viagem.distanciaKm} <span className="text-sm font-bold text-slate-400">km</span>
+              </div>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Duração Total
+              </div>
+              <div className="text-3xl sm:text-4xl font-black text-sky-400 mt-1">
+                {duracaoFormatada}
+              </div>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Velocidade Média / Máx
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-white mt-1">
+                {viagem.velocidadeMediaKmh} <span className="text-xs text-slate-400">km/h</span>
+                <span className="text-slate-600 mx-1.5">/</span>
+                <span className="text-amber-400">{viagem.velocidadeMaxKmh}</span>
+              </div>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Altitude Máxima
+              </div>
+              <div className="text-2xl sm:text-3xl font-black text-purple-300 mt-1">
+                {viagem.altitudeMaxM !== null ? `${viagem.altitudeMaxM} m` : '--'}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-xs text-slate-300">
+            <span>Pontos GPS gravados: <strong className="text-white">{viagem.pontos.length}</strong></span>
+            <span>Guardado no Diário de Bordo</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={exportarELimparResumo}
+              className="h-12 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-transform"
+            >
+              <Download className="w-4 h-4" />
+              <span>Exportar .GPX Agora</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={fecharResumo}
+              className="h-12 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 active:scale-95 transition-transform"
+            >
+              <span>{encerrarDepois ? 'Concluir & Encerrar' : 'Continuar'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (appEncerrada) {
     return (
       <div className="min-h-screen w-screen bg-slate-950 text-white p-6 flex flex-col items-center justify-center text-center gap-5 select-none">
@@ -1994,7 +2130,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.8)
+              Guardar (v1.8.9)
             </button>
           </div>
         </form>
