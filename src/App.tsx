@@ -49,6 +49,13 @@ import {
   RotaCompleta,
 } from './services/routingService';
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
+import {
+  carregarPerfilHabitos,
+  limparPerfilHabitos,
+  obterContextoHabitosParaDestino,
+  PerfilHabitosConducao,
+  registarViagemNosHabitos,
+} from './services/habitLearningService';
 import { consultarIncidentesEmRaio, IncidenteTransito } from './services/trafficService';
 import {
   calcularBearingGraus,
@@ -198,6 +205,9 @@ export default function App() {
       return [];
     }
   });
+  const [perfilHabitos, setPerfilHabitos] = useState<PerfilHabitosConducao>(() =>
+    carregarPerfilHabitos()
+  );
 
   // Radares pessoais marcados pelo utilizador + radares OSM dinâmicos
   const [radaresPessoais, setRadaresPessoais] = useState<RadarSINCRO[]>(() => {
@@ -889,6 +899,9 @@ export default function App() {
     );
     if (viagem && viagem.distanciaKm >= 0.2) {
       setViagensGravadas((prev) => [viagem, ...prev].slice(0, 20));
+      const viaResumo = rotaSelecionada?.resumo || infoViaLivre?.nomeVia;
+      const novoPerfil = registarViagemNosHabitos(viagem, viaResumo);
+      setPerfilHabitos(novoPerfil);
       if (mostrarResumo) {
         setResumoPosViagem({ viagem, encerrarDepois });
       }
@@ -1123,11 +1136,17 @@ export default function App() {
         setCarregandoRotas(false);
 
         if (rotasCalculadas.length > 0) {
+          const habitosCtx = obterContextoHabitosParaDestino(destino.nome, new Date());
           const decisao = await avaliarRotasComIA(geminiKey, rotasCalculadas, {
             veiculo: 'mota',
             toleranciaDesvioMinutos: toleranciaDesvioMin,
+            contextoHabitosPrompt: habitosCtx.resumoPrompt,
+            viasPreferidasHabito: habitosCtx.viasPreferidas,
           });
           if (!cancelado) {
+            if (habitosCtx.alertaPreventivo) {
+              decisao.alertas_ativos = [habitosCtx.alertaPreventivo, ...(decisao.alertas_ativos || [])];
+            }
             setDecisaoIA(decisao);
           }
         }
@@ -2121,6 +2140,56 @@ export default function App() {
             </div>
           </div>
 
+          {/* Aprendizagem Local de Hábitos de Condução (100% Offline) */}
+          <div className="bg-slate-950/80 border border-sky-500/40 rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase text-sky-300 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4" />
+                <span>Memória & Hábitos de Condução (100% Local)</span>
+              </span>
+              {perfilHabitos.totalViagensAnalisadas > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPerfilHabitos(limparPerfilHabitos())}
+                  className="text-[11px] font-bold text-rose-300 hover:text-rose-200 underline"
+                >
+                  Limpar memória
+                </button>
+              )}
+            </div>
+
+            {perfilHabitos.totalViagensAnalisadas > 0 ? (
+              <div className="space-y-1.5 text-xs text-slate-300">
+                <div className="flex flex-wrap gap-3">
+                  <span>
+                    Viagens analisadas: <strong className="text-white">{perfilHabitos.totalViagensAnalisadas}</strong>
+                  </span>
+                  <span>
+                    Distância acumulada: <strong className="text-emerald-300">{perfilHabitos.totalKmAnalisados} km</strong>
+                  </span>
+                  <span>
+                    Ritmo médio: <strong className="text-amber-300">{perfilHabitos.velocidadeCruzeiroGlobalKmh} km/h</strong>
+                  </span>
+                </div>
+                {perfilHabitos.corredores.length > 0 && (
+                  <div className="text-[11px] text-slate-400">
+                    Corredores frequentes:{' '}
+                    <strong className="text-slate-200">
+                      {perfilHabitos.corredores
+                        .slice(0, 3)
+                        .map((c) => `${c.destinoChave} (${c.totalViagens}x)`)
+                        .join(' • ')}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                A aplicação aprende automaticamente os teus corredores habituais, horários de viagem, tempos reais e travagens fortes a cada percurso concluído — tudo guardado apenas neste dispositivo.
+              </p>
+            )}
+          </div>
+
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
@@ -2133,7 +2202,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.9.3)
+              Guardar (v1.9.4)
             </button>
           </div>
         </form>

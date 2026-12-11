@@ -132,6 +132,8 @@ export async function avaliarRotasComIA(
     veiculo?: 'mota' | 'carro';
     toleranciaDesvioMinutos?: number;
     timeoutMs?: number;
+    contextoHabitosPrompt?: string;
+    viasPreferidasHabito?: string[];
   }
 ): Promise<DecisaoRotaIA> {
   const rotaMaisRapida = [...rotasCandidatas].sort(
@@ -171,8 +173,20 @@ export async function avaliarRotasComIA(
         const ventoMaxB = Math.max(...b.clima_percurso.map((c) => c.ventoKmh));
         const temCorteA = a.incidentes.some((i) => i.toLowerCase().includes('cortada'));
         const temCorteB = b.incidentes.some((i) => i.toLowerCase().includes('cortada'));
+        const viasPref = opcoes?.viasPreferidasHabito || [];
+        const bonusHabitoA = viasPref.some((v) =>
+          a.resumo.toLowerCase().includes(v.toLowerCase())
+        )
+          ? -6
+          : 0;
+        const bonusHabitoB = viasPref.some((v) =>
+          b.resumo.toLowerCase().includes(v.toLowerCase())
+        )
+          ? -6
+          : 0;
         const scoreA =
           a.tempo_estimado_min +
+          bonusHabitoA +
           (temCorteA ? 180 : 0) +
           a.incidentes.length * 10 +
           chuvaA * 15 +
@@ -180,6 +194,7 @@ export async function avaliarRotasComIA(
           a.pontos_negros_ansr * 4;
         const scoreB =
           b.tempo_estimado_min +
+          bonusHabitoB +
           (temCorteB ? 180 : 0) +
           b.incidentes.length * 10 +
           chuvaB * 15 +
@@ -247,7 +262,15 @@ Regras:
           contents: [
             {
               role: 'user',
-              parts: [{ text: JSON.stringify({ veiculo, rotas_candidatas: rotasEnriquecidas }) }],
+              parts: [
+                {
+                  text: JSON.stringify({
+                    veiculo,
+                    habitos_condutor: opcoes?.contextoHabitosPrompt || undefined,
+                    rotas_candidatas: rotasEnriquecidas,
+                  }),
+                },
+              ],
             },
           ],
           generationConfig: {

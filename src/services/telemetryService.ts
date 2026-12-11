@@ -37,14 +37,18 @@ export function gerarConteudoGPX(viagem: ViagemGravada): string {
   const trkpts = viagem.pontos
     .map((p) => {
       const eleTag = p.alt !== null ? `<ele>${Math.round(p.alt)}</ele>` : '';
-      return `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lng.toFixed(6)}">${eleTag}<time>${p.timestampISO}</time></trkpt>`;
+      const velKmh = Math.max(0, Math.round(p.speedKmh));
+      const velMs = (Math.max(0, p.speedKmh) / 3.6).toFixed(2);
+      const extTag = `<extensions><speed>${velMs}</speed><gpxtpx:TrackPointExtension><gpxtpx:speed>${velMs}</gpxtpx:speed></gpxtpx:TrackPointExtension><motoatlas:speed_kmh>${velKmh}</motoatlas:speed_kmh></extensions>`;
+      return `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lng.toFixed(6)}">${eleTag}<time>${p.timestampISO}</time><cmt>${velKmh} km/h</cmt>${extTag}</trkpt>`;
     })
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="MotoAtlas Solo Premium v1.8.0" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="MotoAtlas Solo Premium v1.9.4" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:motoatlas="https://motoatlas.app/xmlschemas/v1">
   <metadata>
     <name>${viagem.nome.replace(/[<>&'"]/g, '')}</name>
+    <desc>Distância: ${viagem.distanciaKm} km | Média: ${viagem.velocidadeMediaKmh} km/h | Máx: ${viagem.velocidadeMaxKmh} km/h</desc>
     <time>${viagem.pontos[0]?.timestampISO || new Date().toISOString()}</time>
   </metadata>
   <trk>
