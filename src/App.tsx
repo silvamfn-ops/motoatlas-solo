@@ -36,6 +36,8 @@ import {
   Mountain,
   Radio,
   Wrench,
+  PhoneIncoming,
+  PhoneOff,
 } from 'lucide-react';
 import { FreeRideView } from './components/FreeRideView';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
@@ -50,6 +52,11 @@ import {
 } from './services/routingService';
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
 import { consultarIncidentesEmRaio, IncidenteTransito } from './services/trafficService';
+import {
+  ChamadaRecebida,
+  consultarChamadaAtivaSupabase,
+  enviarTesteChamadaSupabase,
+} from './services/incomingCallService';
 import {
   calcularBearingGraus,
   calcularDistanciaMetros,
@@ -117,6 +124,19 @@ export default function App() {
       import.meta.env.VITE_TOMTOM_API_KEY ||
       ''
   );
+  const [supabaseUrl, setSupabaseUrl] = useState<string>(
+    () => localStorage.getItem('motoatlas_supabase_url') || ''
+  );
+  const [supabaseAnonKey, setSupabaseAnonKey] = useState<string>(
+    () => localStorage.getItem('motoatlas_supabase_anon_key') || ''
+  );
+  const [supabaseCanalChamadas, setSupabaseCanalChamadas] = useState<string>(
+    () => localStorage.getItem('motoatlas_supabase_canal') || 'motoatlas-principal'
+  );
+  const [chamadaAtiva, setChamadaAtiva] = useState<ChamadaRecebida | null>(null);
+  const [chamadaIgnoradaId, setChamadaIgnoradaId] = useState<string | null>(null);
+  const ultimaChamadaAnunciadaRef = useRef<string>('');
+  const [estadoTesteChamada, setEstadoTesteChamada] = useState<string | null>(null);
   const [toleranciaDesvioMin, setToleranciaDesvioMin] = useState<number>(() =>
     Number(localStorage.getItem('ia_tolerancia_min') || 20)
   );
@@ -599,6 +619,54 @@ export default function App() {
     excessoVelocidade,
     falarTexto,
   ]);
+
+  // Receptor de Chamadas do Telemóvel Secundário via Supabase
+  useEffect(() => {
+    if (!supabaseUrl.trim() || !supabaseAnonKey.trim() || appEncerrada) {
+      setChamadaAtiva(null);
+      return;
+    }
+
+    let cancelado = false;
+
+    const verificarChamada = async () => {
+      const reg = await consultarChamadaAtivaSupabase(
+        supabaseUrl,
+        supabaseAnonKey,
+        supabaseCanalChamadas
+      );
+      if (cancelado) return;
+
+      if (!reg) {
+        setChamadaAtiva(null);
+        setChamadaIgnoradaId(null);
+        ultimaChamadaAnunciadaRef.current = '';
+        return;
+      }
+
+      const assinatura = `${reg.id}_${reg.atualizado_em}`;
+      if (chamadaIgnoradaId === assinatura) {
+        setChamadaAtiva(null);
+        return;
+      }
+
+      setChamadaAtiva(reg);
+
+      if (ultimaChamadaAnunciadaRef.current !== assinatura) {
+        ultimaChamadaAnunciadaRef.current = assinatura;
+        const quem = reg.nome_contacto?.trim() || reg.numero || 'Número desconhecido';
+        falarTexto(`Chamada a entrar no telemóvel: ${quem}.`);
+      }
+    };
+
+    verificarChamada();
+    const interval = setInterval(verificarChamada, 2000);
+
+    return () => {
+      cancelado = true;
+      clearInterval(interval);
+    };
+  }, [supabaseUrl, supabaseAnonKey, supabaseCanalChamadas, appEncerrada, chamadaIgnoradaId, falarTexto]);
 
   // Monitorização de Trânsito, Acidentes e Cortes de Estrada em Tempo Real (TomTom Live)
   useEffect(() => {
@@ -1265,6 +1333,55 @@ export default function App() {
   // ============================================================================
   // ECRÃ DE STAND-BY
   // ============================================================================
+  const renderBannerChamadaRecebida = () => {
+    if (!chamadaAtiva) return null;
+    const assinatura = `${chamadaAtiva.id}_${chamadaAtiva.atualizado_em}`;
+    const nomeExibir = chamadaAtiva.nome_contacto?.trim() || 'Chamada Recebida';
+    const numeroExibir = chamadaAtiva.numero?.trim() || '';
+
+    return (
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          setChamadaIgnoradaId(assinatura);
+          setChamadaAtiva(null);
+        }}
+        className="fixed top-3 left-3 right-3 sm:left-auto sm:right-5 sm:w-[420px] z-[7000] bg-emerald-950/95 border-[3px] border-emerald-400 rounded-3xl p-4 shadow-[0_0_35px_rgba(16,185,129,0.55)] flex items-center justify-between gap-3 animate-pulse cursor-pointer select-none"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-lg">
+            <PhoneIncoming className="w-7 h-7 stroke-[2.6]" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+              📞 A Ligar no Telemóvel
+            </div>
+            <div className="text-lg sm:text-xl font-black text-white truncate leading-tight">
+              {nomeExibir}
+            </div>
+            {numeroExibir && numeroExibir !== nomeExibir && (
+              <div className="text-xs font-bold text-emerald-200 truncate">{numeroExibir}</div>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setChamadaIgnoradaId(assinatura);
+            setChamadaAtiva(null);
+          }}
+          title="Ocultar aviso de chamada"
+          className="h-11 px-3 rounded-2xl bg-slate-900/90 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold flex items-center gap-1 shrink-0"
+        >
+          <PhoneOff className="w-4 h-4" />
+          <span>Ocultar</span>
+        </button>
+      </div>
+    );
+  };
+
   // ============================================================================
   // MODAL DE RESUMO PÓS-VIAGEM (DISTÂNCIA, TEMPO, VELOCIDADE, ALTITUDE & GPX)
   // ============================================================================
@@ -1914,6 +2031,7 @@ export default function App() {
   if (ecraAtivo === 'definicoes') {
     return (
       <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-5 flex items-center justify-center overflow-y-auto">
+        {renderBannerChamadaRecebida()}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1924,6 +2042,12 @@ export default function App() {
             localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
             localStorage.setItem('motoatlas_voz_pt_uri', vozPtUri);
             localStorage.setItem('motoatlas_cor_ecra_preto', corEcraPreto);
+            localStorage.setItem('motoatlas_supabase_url', supabaseUrl.trim());
+            localStorage.setItem('motoatlas_supabase_anon_key', supabaseAnonKey.trim());
+            localStorage.setItem(
+              'motoatlas_supabase_canal',
+              supabaseCanalChamadas.trim() || 'motoatlas-principal'
+            );
             setEcraAtivo('home');
           }}
           className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 w-full max-w-2xl space-y-4 shadow-2xl my-auto"
@@ -2028,6 +2152,77 @@ export default function App() {
                 Opcional (plano gratuito até 2.500 pedidos/dia em developer.tomtom.com). Ativa alertas de acidentes, filas e cortes de via no mapa, na voz e no Copiloto IA.
               </p>
             </div>
+
+            {/* Ponte de Chamadas Android -> iPhone via Supabase */}
+            <div className="sm:col-span-2 bg-slate-950/80 border border-emerald-500/40 rounded-2xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase text-emerald-300 flex items-center gap-1.5">
+                  <PhoneIncoming className="w-4 h-4" />
+                  <span>Identificador de Chamadas do Telemóvel (Supabase + MacroDroid)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setEstadoTesteChamada('A enviar...');
+                    const ok = await enviarTesteChamadaSupabase(
+                      supabaseUrl,
+                      supabaseAnonKey,
+                      supabaseCanalChamadas,
+                      'a_tocar'
+                    );
+                    if (ok) {
+                      setEstadoTesteChamada('✓ Banner ativado! A desligar em 6s...');
+                      setTimeout(() => {
+                        enviarTesteChamadaSupabase(
+                          supabaseUrl,
+                          supabaseAnonKey,
+                          supabaseCanalChamadas,
+                          'terminada'
+                        );
+                        setEstadoTesteChamada(null);
+                      }, 6000);
+                    } else {
+                      setEstadoTesteChamada('Erro: verifica URL, Anon Key e tabela motoatlas_chamadas');
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-emerald-300 text-[11px] font-extrabold shrink-0"
+                >
+                  Simular Chamada
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={supabaseUrl}
+                  onChange={(e) => setSupabaseUrl(e.target.value)}
+                  placeholder="Supabase URL (https://xxx.supabase.co)"
+                  className="w-full rounded-xl px-3 py-2 text-xs bg-slate-900 border border-slate-700 text-white"
+                />
+                <input
+                  type="password"
+                  value={supabaseAnonKey}
+                  onChange={(e) => setSupabaseAnonKey(e.target.value)}
+                  placeholder="Supabase Anon Public Key (eyJ...)"
+                  className="w-full rounded-xl px-3 py-2 text-xs bg-slate-900 border border-slate-700 text-white"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-400 shrink-0">ID Canal:</span>
+                <input
+                  type="text"
+                  value={supabaseCanalChamadas}
+                  onChange={(e) => setSupabaseCanalChamadas(e.target.value)}
+                  placeholder="motoatlas-principal"
+                  className="flex-1 rounded-xl px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 text-white"
+                />
+              </div>
+
+              {estadoTesteChamada && (
+                <div className="text-[11px] font-bold text-amber-300">{estadoTesteChamada}</div>
+              )}
+            </div>
           </div>
 
           <div className="space-y-1">
@@ -2130,7 +2325,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.11)
+              Guardar (v1.9.0)
             </button>
           </div>
         </form>
@@ -2293,6 +2488,7 @@ export default function App() {
         onClick={() => setModoMinimalistaPreto(false)}
         className="fixed inset-0 z-[5000] bg-black text-white px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col justify-between overflow-hidden select-none cursor-pointer"
       >
+        {renderBannerChamadaRecebida()}
         {/* ================================================================= */}
         {/* 1. TOPO: DESTINO / VIA + PROGRESSO + BOTÃO COCKPIT + MAPA         */}
         {/* ================================================================= */}
@@ -3223,6 +3419,7 @@ export default function App() {
       )}
 
       <main className="relative flex-1 h-full w-full z-10">
+        {renderBannerChamadaRecebida()}
         <FreeRideView
           origem={origemRota}
           posicaoMoto={posicaoGpsAtual}
