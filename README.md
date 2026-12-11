@@ -1,7 +1,16 @@
-# MotoAtlas Solo Premium (v1.6.0)
+# MotoAtlas Solo Premium (v1.8.1)
 
-Cockpit GPS completo para motociclistas com navegação ponto-a-ponto e **Modo Condução Livre (sem destino definido)**:
-- **Condução Livre (Free Ride):** Mapa orientado no sentido da marcha (*Heading-Up*), velocímetro GPS, deteção automática da via atual e respetivo limite de velocidade via OpenStreetMap, altitude em metros, bússola, radar/ponto negro mais próximo num raio de 5 km e gravação automática do trilho em `.GPX`.
-- **Curvy Roads (Estradas Sinuosas):** Perfil dedicado que evita autoestradas/portagens e calcula o índice percentual de sinuosidade.
-- **Radares Dinâmicos PT/ES + Pessoais:** Rede SINCRO Portugal + radares OSM num raio de 15 km / ao longo da rota + botão `+Marcar Radar`.
-- **Intercom Bluetooth Pre-Roll & PWA Offline:** Pulso de ativação de `320 ms` para intercomunicadores Cardo/Sena e Service Worker com cache de mapas OpenStreetMap.
+Cockpit GPS completo para motociclistas com navegação ponto-a-ponto, **Modo Condução Livre**, **Copiloto IA (Gemini)**, **Trânsito em Tempo Real (TomTom Live)** e **Ecrã Preto OLED de Alto Contraste**.
+
+## Funcionalidades Incluídas (v1.8.1)
+- **Trânsito, Acidentes & Cortes de Estrada em Tempo Real (TomTom Live):** Deteção de incidentes na rota e num raio de 12 km, cálculo de atrasos no Copiloto IA, marcadores no mapa (`⛔`, `💥`, `🚦`, `🚧`), botão rápido no mapa e alertas por voz.
+- **Voz Sincronizada & Seletor de Voz Portuguesa:** Avisos turn-by-turn sincronizados aos 300 m / 500 m e 65 m, com escolha da voz portuguesa instalada e botão de teste nas Definições.
+- **Ecrã Preto OLED Personalizável:** Sinais e rotundas em negrito extra-forte com escolha de cores néon/primárias (Amarelo, Verde, Azul Claro, Branco, Laranja) e leitura ampliada da velocidade e limite máximo da via.
+- **Diário de Bordo GPX Inteligente:** Gravação automática com carimbo de data/hora de início e fim no nome do ficheiro e remoção automática da memória interna após exportação `.GPX`.
+- **Radares SINCRO + OSM Dinâmicos & Pontos Negros ANSR:** Alertas visuais e sonoros em Portugal e Espanha.
+
+## Instalação e Build
+```bash
+npm install
+npm run build
+```
