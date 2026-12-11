@@ -1136,6 +1136,12 @@ export default function App() {
     return melhor;
   }, [posicaoGpsAtual, alertasRadaresAtivos, alertasPontosNegrosAtivos, todosRadaresAtivos]);
 
+  useEffect(() => {
+    if (!radarProximo && !incidenteProximo && !pontoNegroProximo) {
+      setAlertaEcraPretoExpandido(false);
+    }
+  }, [radarProximo, incidenteProximo, pontoNegroProximo]);
+
   const paletaEcraPreto = useMemo(() => {
     switch (corEcraPreto) {
       case 'verde_neon':
@@ -1944,7 +1950,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.8.2)
+              Guardar (v1.8.3)
             </button>
           </div>
         </form>
@@ -2024,12 +2030,6 @@ export default function App() {
       falarTexto(`Em ${p.distanciaMetros} metros, ${p.instrucao} na ${p.rua}.`);
     }
   };
-
-  useEffect(() => {
-    if (!radarProximo && !incidenteProximo && !pontoNegroProximo) {
-      setAlertaEcraPretoExpandido(false);
-    }
-  }, [radarProximo, incidenteProximo, pontoNegroProximo]);
 
   // ============================================================================
   // ECRÃ 4A: MODO MINIMALISTA TURN-BY-TURN SOBRE FUNDO COMPLETAMENTE PRETO (#000000)
