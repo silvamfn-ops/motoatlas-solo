@@ -34,6 +34,8 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
 
   const qtdPontosNegros = rotaSelecionada?.pontosNegrosRota?.length || 0;
   const qtdRadares = rotaSelecionada?.radaresRota?.length || 0;
+  const qtdIncidentes = rotaSelecionada?.incidentesTransitoRota?.length || 0;
+  const atrasoTransito = rotaSelecionada?.atrasoTransitoMin || 0;
   const precisaReabastecer =
     rotaSelecionada && rotaSelecionada.distanciaKm > autonomiaRestanteKm - 30;
 
@@ -145,6 +147,11 @@ export const AiRouteSelector: React.FC<AiRouteSelectorProps> = ({
               {qtdRadares > 0 && (
                 <span className="bg-amber-500/25 border border-amber-500 text-amber-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg">
                   📷 {qtdRadares} Radar{qtdRadares > 1 ? 'es' : ''}
+                </span>
+              )}
+              {(qtdIncidentes > 0 || atrasoTransito > 0) && (
+                <span className="bg-orange-600/35 border border-orange-400 text-orange-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg">
+                  🚧 {qtdIncidentes > 0 ? `${qtdIncidentes} Incidente${qtdIncidentes > 1 ? 's' : ''}` : 'Trânsito'}{atrasoTransito > 0 ? ` (+${atrasoTransito}m)` : ''}
                 </span>
               )}
               {qtdPontosNegros > 0 && (

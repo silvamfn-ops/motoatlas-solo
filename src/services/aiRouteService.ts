@@ -169,13 +169,19 @@ export async function avaliarRotasComIA(
         const chuvaB = b.clima_percurso.reduce((acc, c) => acc + c.chuvaMm, 0);
         const ventoMaxA = Math.max(...a.clima_percurso.map((c) => c.ventoKmh));
         const ventoMaxB = Math.max(...b.clima_percurso.map((c) => c.ventoKmh));
+        const temCorteA = a.incidentes.some((i) => i.toLowerCase().includes('cortada'));
+        const temCorteB = b.incidentes.some((i) => i.toLowerCase().includes('cortada'));
         const scoreA =
           a.tempo_estimado_min +
+          (temCorteA ? 180 : 0) +
+          a.incidentes.length * 10 +
           chuvaA * 15 +
           (ventoMaxA > 40 ? 20 : 0) +
           a.pontos_negros_ansr * 4;
         const scoreB =
           b.tempo_estimado_min +
+          (temCorteB ? 180 : 0) +
+          b.incidentes.length * 10 +
           chuvaB * 15 +
           (ventoMaxB > 40 ? 20 : 0) +
           b.pontos_negros_ansr * 4;
@@ -185,6 +191,9 @@ export async function avaliarRotasComIA(
     const chuvaTotal = melhorLocal.clima_percurso.reduce((acc, c) => acc + c.chuvaMm, 0);
     const alertas: string[] = [];
     if (chuvaTotal > 0) alertas.push('Precipitação prevista no percurso');
+    if (melhorLocal.incidentes.length > 0) {
+      alertas.push(...melhorLocal.incidentes.slice(0, 2));
+    }
     if (melhorLocal.pontos_negros_ansr > 0) {
       alertas.push(
         `${melhorLocal.pontos_negros_ansr} Ponto(s) Negro(s) ANSR (${melhorLocal.vias_pontos_negros.join(', ')})`
@@ -214,9 +223,11 @@ export async function avaliarRotasComIA(
     const tolerancia = opcoes?.toleranciaDesvioMinutos ?? 20;
 
     const systemPrompt = `És um copiloto especialista em navegação e segurança rodoviária para motociclistas (${veiculo}) em Portugal e Espanha.
-Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando tempo, sinuosidade (indice_sinuosidade), pontos negros de sinistralidade ANSR e condições meteorológicas previstas para a hora exata de passagem.
+Analisa as rotas candidatas fornecidas e escolhe a melhor opção equilibrando trânsito em tempo real (incidentes, acidentes, engarrafamentos, cortes de estrada e atraso_transito_min), sinuosidade (indice_sinuosidade), pontos negros de sinistralidade ANSR e condições meteorológicas previstas.
 Regras:
-1. Dá prioridade à segurança (evitar chuva intensa >3mm/h, vento forte >40km/h, nevoeiro e zonas com vários pontos negros ANSR), desde que o tempo extra esteja dentro da tolerância (${tolerancia} min) face à rota mais rápida.
+1. NUNCA escolhas uma rota com estrada cortada/fechada se existir alternativa transitável.
+2. Evita acidentes graves, engarrafamentos severos, chuva intensa >3mm/h, vento forte >40km/h e zonas com vários pontos negros ANSR, desde que o desvio esteja dentro da tolerância (${tolerancia} min) face à rota mais rápida.
+3. Menciona explicitamente na justificacao qualquer acidente, corte de via ou atraso de trânsito relevante.
 2. Responde ESTRITAMENTE em JSON válido:
 {
   "rota_escolhida_id": "string",

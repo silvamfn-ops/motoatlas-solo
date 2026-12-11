@@ -23,6 +23,7 @@ import {
   ChevronRight,
   Layers,
   ShieldAlert,
+  AlertOctagon,
   RefreshCw,
   Trash2,
   Compass,
@@ -47,6 +48,7 @@ import {
   RotaCompleta,
 } from './services/routingService';
 import { avaliarRotasComIA, DecisaoRotaIA } from './services/aiRouteService';
+import { consultarIncidentesEmRaio, IncidenteTransito } from './services/trafficService';
 import {
   calcularBearingGraus,
   calcularDistanciaMetros,
@@ -73,7 +75,7 @@ import {
   obterInfoViaAtualOSM,
   procurarRadaresEmRaioOSM,
 } from './services/freeRideRoadService';
-import { falarComIntercom } from './services/intercomAudioService';
+import { falarComIntercom, listarVozesPortuguesas, OpcaoVozPT } from './services/intercomAudioService';
 import {
   descarregarFicheiroGPX,
   PontoTelemetria,
@@ -108,6 +110,12 @@ export default function App() {
       import.meta.env.VITE_GEMINI_API_KEY ||
       ''
   );
+  const [tomtomKey, setTomtomKey] = useState<string>(
+    () =>
+      localStorage.getItem('tomtom_api_key') ||
+      import.meta.env.VITE_TOMTOM_API_KEY ||
+      ''
+  );
   const [toleranciaDesvioMin, setToleranciaDesvioMin] = useState<number>(() =>
     Number(localStorage.getItem('ia_tolerancia_min') || 20)
   );
@@ -128,7 +136,20 @@ export default function App() {
 
   const [iaAtiva, setIaAtiva] = useState<boolean>(true);
   const [vozAtiva, setVozAtiva] = useState<boolean>(true);
+  const [vozPtUri, setVozPtUri] = useState<string>(
+    () => localStorage.getItem('motoatlas_voz_pt_uri') || ''
+  );
+  const [vozesPtDisponiveis, setVozesPtDisponiveis] = useState<OpcaoVozPT[]>([]);
+  const [corEcraPreto, setCorEcraPreto] = useState<
+    'branco' | 'amarelo_neon' | 'verde_neon' | 'azul_neon' | 'laranja_neon'
+  >(
+    () =>
+      (localStorage.getItem('motoatlas_cor_ecra_preto') as any) || 'amarelo_neon'
+  );
   const [alertasPontosNegrosAtivos, setAlertasPontosNegrosAtivos] = useState<boolean>(true);
+  const [alertasTransitoAtivos, setAlertasTransitoAtivos] = useState<boolean>(
+    () => localStorage.getItem('motoatlas_transito_ativo') !== 'false'
+  );
   const [alertasRadaresAtivos, setAlertasRadaresAtivos] = useState<boolean>(true);
   const [modoHeadingUp, setModoHeadingUp] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
@@ -202,6 +223,7 @@ export default function App() {
   const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
   const [velocidadeAtualKmh, setVelocidadeAtualKmh] = useState<number>(0);
   const [indicePassoAtivo, setIndicePassoAtivo] = useState<number>(0);
+  const passosAnunciadosRef = useRef<Set<string>>(new Set());
   const [distanciaAteManobraMetros, setDistanciaAteManobraMetros] = useState<number | null>(null);
   const [seguirMotoNoMapa, setSeguirMotoNoMapa] = useState<boolean>(true);
   const [aRecalcularRota, setARecalcularRota] = useState<boolean>(false);
@@ -233,6 +255,14 @@ export default function App() {
     distanciaMetros: number;
   } | null>(null);
   const pontosNegrosAnunciadosRef = useRef<Set<string>>(new Set());
+
+  const [incidentesArea, setIncidentesArea] = useState<IncidenteTransito[]>([]);
+  const [incidenteProximo, setIncidenteProximo] = useState<{
+    incidente: IncidenteTransito;
+    distanciaMetros: number;
+  } | null>(null);
+  const incidentesAnunciadosRef = useRef<Set<string>>(new Set());
+  const ultimaConsultaTransitoRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
 
   const [radarProximo, setRadarProximo] = useState<{
     radar: RadarSINCRO;
@@ -290,11 +320,22 @@ export default function App() {
     localStorage.setItem('motoatlas_km_corrente', String(kmDesdeLubrificacao));
   }, [kmDesdeLubrificacao]);
 
+  useEffect(() => {
+    const atualizarVozes = () => {
+      const lista = listarVozesPortuguesas();
+      if (lista.length > 0) setVozesPtDisponiveis(lista);
+    };
+    atualizarVozes();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = atualizarVozes;
+    }
+  }, []);
+
   const falarTexto = useCallback(
     (texto: string) => {
-      falarComIntercom(texto, vozAtiva);
+      falarComIntercom(texto, vozAtiva, vozPtUri);
     },
-    [vozAtiva]
+    [vozAtiva, vozPtUri]
   );
 
   // WakeLock para manter ecrã sempre ligado durante a condução
@@ -396,12 +437,47 @@ export default function App() {
         );
         setDistanciaAteManobraMetros(dist);
 
-        if (dist < 35 && indicePassoAtivo < passos.length - 1) {
+        const formatarTextoManobra = (p: typeof passoCorrente, distM: number) => {
+          const alvoVia =
+            p.rua && p.rua !== 'Via sem nome' ? ` para ${p.rua}` : '';
+          if (distM <= 70) {
+            return `Agora, ${p.instrucao}${alvoVia}.`;
+          }
+          const distArredondada =
+            distM >= 1000
+              ? `${(distM / 1000).toFixed(1).replace('.0', '')} quilómetros`
+              : `${Math.max(50, Math.round(distM / 50) * 50)} metros`;
+          return `A ${distArredondada}, ${p.instrucao}${alvoVia}.`;
+        };
+
+        // Patamares de aviso por voz sincronizados com o passo ativo no ecrã (sem falar com 5 km de antecedência)
+        const limiarPreAviso = velocidadeAtualKmh > 85 ? 500 : 300;
+        const chavePreAviso = `${indicePassoAtivo}_pre`;
+        const chaveFinal = `${indicePassoAtivo}_final`;
+
+        if (
+          dist <= limiarPreAviso &&
+          dist > 90 &&
+          !passosAnunciadosRef.current.has(chavePreAviso)
+        ) {
+          passosAnunciadosRef.current.add(chavePreAviso);
+          falarTexto(formatarTextoManobra(passoCorrente, dist));
+        } else if (dist <= 65 && !passosAnunciadosRef.current.has(chaveFinal)) {
+          passosAnunciadosRef.current.add(chaveFinal);
+          falarTexto(formatarTextoManobra(passoCorrente, dist));
+        }
+
+        if (dist < 32 && indicePassoAtivo < passos.length - 1) {
           const novoIndice = indicePassoAtivo + 1;
           setIndicePassoAtivo(novoIndice);
           const prox = passos[novoIndice];
-          if (prox) {
-            falarTexto(`Em ${prox.distanciaMetros} metros, ${prox.instrucao} na ${prox.rua}.`);
+          // Só anuncia logo o passo seguinte se estiver muito próximo (< 250m)
+          if (prox && prox.distanciaMetros <= 250) {
+            const chaveProx = `${novoIndice}_pre`;
+            if (!passosAnunciadosRef.current.has(chaveProx)) {
+              passosAnunciadosRef.current.add(chaveProx);
+              falarTexto(formatarTextoManobra(prox, prox.distanciaMetros));
+            }
           }
         }
       }
@@ -435,11 +511,13 @@ export default function App() {
             },
             destino,
             paragemIntermedia,
-            todosRadaresAtivos
+            todosRadaresAtivos,
+            tomtomKey
           )
             .then((novasRotas) => {
               if (novasRotas.length > 0) {
                 setRotas(novasRotas);
+                passosAnunciadosRef.current.clear();
                 setIndicePassoAtivo(0);
                 setRotaManualId(null);
               }
@@ -514,6 +592,68 @@ export default function App() {
     excessoVelocidade,
     falarTexto,
   ]);
+
+  // Monitorização de Trânsito, Acidentes e Cortes de Estrada em Tempo Real (TomTom Live)
+  useEffect(() => {
+    if (!alertasTransitoAtivos || !tomtomKey.trim() || !posicaoGpsAtual || appEncerrada) {
+      setIncidenteProximo(null);
+      return;
+    }
+
+    const agora = Date.now();
+    const precisaConsultar =
+      !ultimaConsultaTransitoRef.current ||
+      agora - ultimaConsultaTransitoRef.current.ts > 180_000 ||
+      calcularDistanciaMetros(
+        ultimaConsultaTransitoRef.current.lat,
+        ultimaConsultaTransitoRef.current.lng,
+        posicaoGpsAtual.lat,
+        posicaoGpsAtual.lng
+      ) > 4000;
+
+    if (precisaConsultar) {
+      ultimaConsultaTransitoRef.current = {
+        lat: posicaoGpsAtual.lat,
+        lng: posicaoGpsAtual.lng,
+        ts: agora,
+      };
+      consultarIncidentesEmRaio(tomtomKey, posicaoGpsAtual.lat, posicaoGpsAtual.lng, 12).then(
+        (lista) => {
+          if (lista.length > 0) setIncidentesArea(lista);
+        }
+      );
+    }
+
+    const candidatos = [
+      ...(rotaSelecionada?.incidentesTransitoRota || []),
+      ...incidentesArea,
+    ];
+
+    let maisProximo: { incidente: IncidenteTransito; distanciaMetros: number } | null = null;
+    for (const inc of candidatos) {
+      const dist = calcularDistanciaMetros(
+        posicaoGpsAtual.lat,
+        posicaoGpsAtual.lng,
+        inc.lat,
+        inc.lng
+      );
+      if (dist <= 1500) {
+        if (!maisProximo || dist < maisProximo.distanciaMetros) {
+          maisProximo = { incidente: inc, distanciaMetros: dist };
+        }
+      }
+    }
+
+    setIncidenteProximo(maisProximo);
+
+    if (maisProximo && !incidentesAnunciadosRef.current.has(maisProximo.incidente.id)) {
+      incidentesAnunciadosRef.current.add(maisProximo.incidente.id);
+      const inc = maisProximo.incidente;
+      falarTexto(
+        `Alerta de trânsito a ${maisProximo.distanciaMetros} metros na ${inc.via}. ${inc.titulo}. ${inc.descricao}.`
+      );
+    }
+  }, [posicaoGpsAtual, alertasTransitoAtivos, tomtomKey, appEncerrada, rotaSelecionada, incidentesArea, falarTexto]);
 
   // Alerta de Pontos Negros ANSR
   useEffect(() => {
@@ -921,7 +1061,7 @@ export default function App() {
     setRotaManualId(null);
     setModoAtivo(iaAtiva ? 'ia' : 'rapida');
 
-    calcularRotasAlternativas(origemRota, destino, paragemIntermedia, todosRadaresAtivos)
+    calcularRotasAlternativas(origemRota, destino, paragemIntermedia, todosRadaresAtivos, tomtomKey)
       .then(async (rotasCalculadas) => {
         if (cancelado) return;
         setRotas(rotasCalculadas);
@@ -947,7 +1087,7 @@ export default function App() {
     return () => {
       cancelado = true;
     };
-  }, [origemRota, destino, paragemIntermedia, geminiKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
+  }, [origemRota, destino, paragemIntermedia, geminiKey, tomtomKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
 
   // Gestos de deslize horizontal (Swipe para luvas entre Cockpit, Só Mapa e Ecrã Preto)
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -993,6 +1133,22 @@ export default function App() {
     }
     return melhor;
   }, [posicaoGpsAtual, alertasRadaresAtivos, alertasPontosNegrosAtivos, todosRadaresAtivos]);
+
+  const paletaEcraPreto = useMemo(() => {
+    switch (corEcraPreto) {
+      case 'verde_neon':
+        return { hex: '#4ade80', textCls: 'text-[#4ade80]', borderCls: 'border-[#4ade80]' };
+      case 'azul_neon':
+        return { hex: '#38bdf8', textCls: 'text-[#38bdf8]', borderCls: 'border-[#38bdf8]' };
+      case 'branco':
+        return { hex: '#ffffff', textCls: 'text-white', borderCls: 'border-white' };
+      case 'laranja_neon':
+        return { hex: '#fb923c', textCls: 'text-[#fb923c]', borderCls: 'border-[#fb923c]' };
+      case 'amarelo_neon':
+      default:
+        return { hex: '#fde047', textCls: 'text-[#fde047]', borderCls: 'border-[#fde047]' };
+    }
+  }, [corEcraPreto]);
 
   // ============================================================================
   // SPLASH SCREEN PERSONALIZÁVEL POR MARCA DE MOTA
@@ -1428,19 +1584,22 @@ export default function App() {
                         </div>
                       </div>
                       <button
-                        onClick={() => descarregarFicheiroGPX(v)}
-                        title="Descarregar GPX"
+                        onClick={() => {
+                          descarregarFicheiroGPX(v);
+                          setViagensGravadas((prev) => prev.filter((item) => item.id !== v.id));
+                        }}
+                        title="Exportar ficheiro .GPX e libertar memória da app"
                         className="bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 font-extrabold text-[11px] px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>.GPX</span>
+                        <span>Exportar .GPX</span>
                       </button>
                     </div>
                   ))}
                 </div>
               ) : (
                 <p className="text-[11px] text-slate-400">
-                  Os teus passeios são gravados automaticamente com altitude e velocidades para exportares em <strong className="text-emerald-300">.GPX</strong>.
+                  Os teus passeios são gravados com data/hora de início e fim. Após exportares o <strong className="text-emerald-300">.GPX</strong>, o registo é removido automaticamente para manter a app leve.
                 </p>
               )}
             </div>
@@ -1573,7 +1732,10 @@ export default function App() {
             localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
             localStorage.setItem('motoatlas_autonomia_deposito', String(autonomiaDepositoKm));
             localStorage.setItem('gemini_api_key', geminiKey.trim());
+            localStorage.setItem('tomtom_api_key', tomtomKey.trim());
             localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
+            localStorage.setItem('motoatlas_voz_pt_uri', vozPtUri);
+            localStorage.setItem('motoatlas_cor_ecra_preto', corEcraPreto);
             setEcraAtivo('home');
           }}
           className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 w-full max-w-2xl space-y-4 shadow-2xl my-auto"
@@ -1652,7 +1814,7 @@ export default function App() {
 
             <div className="space-y-1">
               <label className="text-xs font-extrabold text-slate-200">
-                Google Gemini API Key (opcional)
+                Google Gemini API Key (Copiloto IA)
               </label>
               <input
                 type="password"
@@ -1661,6 +1823,22 @@ export default function App() {
                 placeholder="AIzaSy..."
                 className="w-full rounded-xl px-3 py-2.5 text-base"
               />
+            </div>
+
+            <div className="space-y-1 sm:col-span-2">
+              <label className="text-xs font-extrabold text-slate-200">
+                TomTom Traffic API Key (Trânsito, Acidentes & Cortes de Estrada em Tempo Real)
+              </label>
+              <input
+                type="password"
+                value={tomtomKey}
+                onChange={(e) => setTomtomKey(e.target.value)}
+                placeholder="Chave gratuita developer.tomtom.com..."
+                className="w-full rounded-xl px-3 py-2.5 text-base"
+              />
+              <p className="text-[11px] text-slate-400">
+                Opcional (plano gratuito até 2.500 pedidos/dia em developer.tomtom.com). Ativa alertas de acidentes, filas e cortes de via no mapa, na voz e no Copiloto IA.
+              </p>
             </div>
           </div>
 
@@ -1677,6 +1855,79 @@ export default function App() {
               onChange={(e) => setToleranciaDesvioMin(Number(e.target.value))}
               className="w-full accent-amber-500 h-8"
             />
+          </div>
+
+          {/* Voz do Intercomunicador & Cor Néon do Ecrã Preto */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold text-slate-200">
+                Voz do Copiloto / Intercomunicador (Português)
+              </label>
+              <div className="flex gap-2">
+                <select
+                  value={vozPtUri}
+                  onChange={(e) => setVozPtUri(e.target.value)}
+                  className="flex-1 rounded-xl px-3 py-2.5 text-sm bg-slate-950 border border-slate-700 text-white"
+                >
+                  <option value="">Voz Portuguesa Automática (Padrão)</option>
+                  {vozesPtDisponiveis.map((v) => (
+                    <option key={v.voiceURI} value={v.voiceURI}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    falarComIntercom(
+                      'Teste de voz do MotoAtlas Solo. A duzentos metros, sair na segunda saída da rotunda.',
+                      true,
+                      vozPtUri
+                    )
+                  }
+                  className="px-3 py-2.5 rounded-xl bg-sky-500/20 border border-sky-400 text-sky-300 text-xs font-extrabold shrink-0"
+                >
+                  Testar
+                </button>
+              </div>
+              {vozesPtDisponiveis.length === 0 && (
+                <p className="text-[11px] text-slate-400">
+                  A usar a voz portuguesa nativa do dispositivo.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold text-slate-200">
+                Cor dos Sinais no Ecrã Preto (Alto Contraste)
+              </label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {[
+                  { id: 'amarelo_neon', nome: 'Amarelo', hex: '#fde047' },
+                  { id: 'verde_neon', nome: 'Verde', hex: '#4ade80' },
+                  { id: 'azul_neon', nome: 'Azul', hex: '#38bdf8' },
+                  { id: 'branco', nome: 'Branco', hex: '#ffffff' },
+                  { id: 'laranja_neon', nome: 'Laranja', hex: '#fb923c' },
+                ].map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCorEcraPreto(c.id as any)}
+                    className={`py-2 px-1 rounded-xl border-2 flex flex-col items-center justify-center gap-1 transition-all ${
+                      corEcraPreto === c.id
+                        ? 'border-white bg-slate-800 scale-105'
+                        : 'border-slate-700 bg-slate-950 opacity-80'
+                    }`}
+                  >
+                    <span
+                      className="w-5 h-5 rounded-full border border-black/40 shadow"
+                      style={{ backgroundColor: c.hex }}
+                    />
+                    <span className="text-[10px] font-extrabold text-slate-200">{c.nome}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="flex justify-end gap-3 pt-2">
@@ -1801,18 +2052,18 @@ export default function App() {
               )}
 
               <div
-                className={`px-3 py-1 rounded-xl border text-center ${
+                className={`px-3.5 py-1.5 rounded-2xl border-2 text-center ${
                   emExcesso
-                    ? 'border-rose-500 text-rose-400 animate-pulse'
-                    : 'border-zinc-800 text-white'
+                    ? 'border-rose-500 bg-rose-950/50 text-rose-400 animate-pulse'
+                    : 'border-zinc-700 bg-zinc-950 text-white'
                 }`}
               >
-                <span className="text-lg font-black">{velocidadeAtualKmh}</span>
-                <span className="text-[10px] text-zinc-400 ml-1">KM/H</span>
+                <span className="text-2xl sm:text-3xl font-black leading-none">{velocidadeAtualKmh}</span>
+                <span className="text-xs font-extrabold text-zinc-400 ml-1">KM/H</span>
               </div>
 
-              <div className="w-10 h-10 rounded-full bg-white border-4 border-rose-600 flex items-center justify-center">
-                <span className="text-sm font-black text-black">{limiteVia}</span>
+              <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-lg shrink-0">
+                <span className="text-lg sm:text-xl font-black text-black leading-none">{limiteVia}</span>
               </div>
 
               <button
@@ -1857,6 +2108,22 @@ export default function App() {
           </div>
         )}
 
+        {incidenteProximo && (
+          <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="text-2xl shrink-0">🚧</span>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-black uppercase text-orange-300">
+                  {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
+                </div>
+                <div className="text-xs text-white truncate">
+                  {incidenteProximo.incidente.descricao}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {pontoNegroProximo && (
           <div className="bg-rose-950/90 border-2 border-rose-500 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-pulse">
             <div className="flex items-center gap-3 min-w-0">
@@ -1874,38 +2141,47 @@ export default function App() {
         )}
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10 my-auto">
-          <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-zinc-950 border-2 border-sky-500/70 flex items-center justify-center shrink-0 p-3">
+          <div
+            className={`w-32 h-32 sm:w-44 sm:h-44 rounded-3xl bg-zinc-950 border-[3px] ${paletaEcraPreto.borderCls} flex items-center justify-center shrink-0 p-3 shadow-[0_0_25px_rgba(255,255,255,0.08)]`}
+          >
             <ManeuverArrow
               tipoManobra={passoAtual?.tipoManobra}
               modificador={passoAtual?.modificador}
               saidaRotunda={passoAtual?.saidaRotunda}
-              className="w-20 h-20 sm:w-24 sm:h-24 text-sky-400"
+              strokeWidth={3.8}
+              corDestaqueRotunda={paletaEcraPreto.hex}
+              className={`w-24 h-24 sm:w-32 sm:h-32 ${paletaEcraPreto.textCls}`}
             />
           </div>
 
           <div className="text-center sm:text-left space-y-2 max-w-xl">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
-              <span className="text-5xl sm:text-7xl font-black tracking-tight text-white leading-none">
+              <span
+                className={`text-6xl sm:text-8xl font-black tracking-tight ${paletaEcraPreto.textCls} leading-none`}
+              >
                 {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
               </span>
               {etiquetaSaidaRotunda && (
-                <span className="bg-amber-500 text-slate-950 text-base sm:text-xl font-black px-3.5 py-1.5 rounded-2xl shadow-lg">
+                <span
+                  style={{ backgroundColor: paletaEcraPreto.hex }}
+                  className="text-black text-lg sm:text-2xl font-black px-4 py-1.5 rounded-2xl shadow-lg"
+                >
                   {etiquetaSaidaRotunda}
                 </span>
               )}
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-sky-300 pt-1">
+            <div className="text-2xl sm:text-4xl font-black text-white pt-1">
               {modoConducaoLivre
                 ? infoViaLivre?.nomeVia || 'Condução Livre Ativa'
                 : passoAtual?.instrucao || 'Seguir o trajeto'}
             </div>
-            <div className="text-base sm:text-lg font-medium text-zinc-400">
+            <div className="text-lg sm:text-xl font-bold text-zinc-300">
               {modoConducaoLivre
                 ? `Rumo ${grausParaPontoCardeal(headingGpsGraus)} (${headingGpsGraus}°) • ${kmSessaoLivre.toFixed(1)} km`
                 : passoAtual?.rua || rotaSelecionada?.resumo}
             </div>
-            <div className="pt-1">
-              <LaneGuidanceBar faixas={passoAtual?.faixas} grande />
+            <div className="pt-1.5">
+              <LaneGuidanceBar faixas={passoAtual?.faixas} grande corAtivaHex={paletaEcraPreto.hex} />
             </div>
           </div>
         </div>
@@ -2048,7 +2324,23 @@ export default function App() {
             </div>
           )}
 
-          {pontoNegroProximo && (
+          {incidenteProximo && (
+          <div className="bg-orange-950/95 border-2 border-orange-400 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="text-2xl shrink-0">🚧</span>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-black uppercase text-orange-300">
+                  {incidenteProximo.incidente.titulo} ({incidenteProximo.incidente.via}) • A {incidenteProximo.distanciaMetros} m
+                </div>
+                <div className="text-xs text-white truncate">
+                  {incidenteProximo.incidente.descricao}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {pontoNegroProximo && (
             <div className="mx-2.5 mt-2 bg-rose-950 border-2 border-rose-500 rounded-2xl p-2 flex items-center gap-2 animate-pulse shrink-0">
               <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
               <div className="min-w-0 flex-1">
@@ -2436,7 +2728,8 @@ export default function App() {
                 onIniciarNavegacao={() => {
                   pontosGravacaoRef.current = [];
                   inicioGravacaoTsRef.current = Date.now();
-                  setIndicePassoAtivo(0);
+                  passosAnunciadosRef.current.clear();
+                setIndicePassoAtivo(0);
                   setModoMinimalistaPreto(false);
                   setSoMapaExpandido(false);
                   setSeguirMotoNoMapa(true);
@@ -2521,6 +2814,11 @@ export default function App() {
           rotas={rotas}
           rotaAtivaId={rotaSelecionada?.id}
           listaRadares={todosRadaresAtivos}
+          incidentesTransito={[
+            ...(rotaSelecionada?.incidentesTransitoRota || []),
+            ...incidentesArea,
+          ]}
+          mostrarTransito={alertasTransitoAtivos && Boolean(tomtomKey.trim())}
           onSelectRota={(id) => setRotaManualId(id)}
           layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
           modoClaro={mapaClaro}
@@ -2575,6 +2873,24 @@ export default function App() {
           >
             <ShieldAlert className="w-5 h-5" />
           </button>
+
+          {tomtomKey.trim() && (
+            <button
+              onClick={() => {
+                const novoEstado = !alertasTransitoAtivos;
+                setAlertasTransitoAtivos(novoEstado);
+                localStorage.setItem('motoatlas_transito_ativo', String(novoEstado));
+              }}
+              title="Mostrar/Ocultar Trânsito, Acidentes e Cortes de Estrada (TomTom Live)"
+              className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
+                alertasTransitoAtivos
+                  ? 'border-orange-400 text-orange-300'
+                  : 'border-slate-600 text-slate-400'
+              }`}
+            >
+              <AlertOctagon className="w-5 h-5" />
+            </button>
+          )}
 
           <button
             onClick={() => setMapaClaro(!mapaClaro)}

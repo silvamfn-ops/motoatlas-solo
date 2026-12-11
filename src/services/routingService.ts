@@ -1,4 +1,5 @@
 import { extrairPontosAmostragem, RotaCandidata } from './aiRouteService';
+import { avaliarTransitoNaRota, IncidenteTransito } from './trafficService';
 import {
   calcularBearingGraus,
   calcularDistanciaMetros,
@@ -41,6 +42,8 @@ export interface RotaCompleta extends RotaCandidata {
   passos: PassoNavegacao[];
   pontosNegrosRota: PontoNegroANSR[];
   radaresRota: RadarSINCRO[];
+  incidentesTransitoRota: IncidenteTransito[];
+  nivelTransito: 'livre' | 'moderado' | 'lento' | 'parado';
 }
 
 export async function pesquisarLocal(query: string): Promise<LocalPonto[]> {
@@ -203,7 +206,8 @@ export async function calcularRotasAlternativas(
   origem: LocalPonto,
   destino: LocalPonto,
   paragemIntermedia?: LocalPonto | null,
-  listaRadaresBase: RadarSINCRO[] = RADARES_SINCRO_PT
+  listaRadaresBase: RadarSINCRO[] = RADARES_SINCRO_PT,
+  tomtomApiKey = ''
 ): Promise<RotaCompleta[]> {
   const horaPartida = new Date();
   const rotas: RotaCompleta[] = [];
@@ -318,6 +322,8 @@ export async function calcularRotasAlternativas(
       passos,
       pontosNegrosRota,
       radaresRota,
+      incidentesTransitoRota: [],
+      nivelTransito: 'livre',
       pontosNegrosCount: pontosNegrosRota.length,
       pontosNegrosVias: viasPontosNegros,
       pontosAmostragem: extrairPontosAmostragem(coordsObj, tempoEstimadoMin, horaPartida),
@@ -374,6 +380,24 @@ export async function calcularRotasAlternativas(
         false,
         'sinuosa'
       )
+    );
+  }
+
+  if (tomtomApiKey.trim() && rotas.length > 0) {
+    await Promise.all(
+      rotas.map(async (r) => {
+        const resumoTransito = await avaliarTransitoNaRota(tomtomApiKey, r.coordenadas);
+        r.atrasoTransitoMin = resumoTransito.atrasoTotalMin;
+        r.tempoEstimadoMin += resumoTransito.atrasoTotalMin;
+        r.incidentesTransitoRota = resumoTransito.incidentes;
+        r.nivelTransito = resumoTransito.nivelFluxo;
+        r.incidentes = resumoTransito.incidentes.map(
+          (inc) =>
+            `${inc.titulo} (${inc.via}): ${inc.descricao}${
+              inc.atrasoMin > 0 ? ` [+${inc.atrasoMin} min]` : ''
+            }`
+        );
+      })
     );
   }
 

@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { LocalPonto, RotaCompleta } from '../services/routingService';
 import { PONTOS_NEGROS_ANSR } from '../data/pontosNegrosPT';
 import { RadarSINCRO } from '../data/radaresPT';
+import { IncidenteTransito } from '../services/trafficService';
 
 interface MapViewProps {
   origem: LocalPonto | null;
@@ -14,6 +15,8 @@ interface MapViewProps {
   rotas: RotaCompleta[];
   rotaAtivaId?: string;
   listaRadares?: RadarSINCRO[];
+  incidentesTransito?: IncidenteTransito[];
+  mostrarTransito?: boolean;
   onSelectRota: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
   layoutTrigger?: any;
@@ -34,6 +37,8 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   rotas,
   rotaAtivaId,
   listaRadares = [],
+  incidentesTransito = [],
+  mostrarTransito = true,
   onSelectRota,
   onMapClick,
   layoutTrigger,
@@ -49,6 +54,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const layersRef = useRef<L.Layer[]>([]);
   const pontosNegrosLayersRef = useRef<L.Layer[]>([]);
   const radaresLayersRef = useRef<L.Layer[]>([]);
+  const transitoLayersRef = useRef<L.Layer[]>([]);
   const motoMarkerRef = useRef<L.Marker | null>(null);
   const hasFittedBoundsRef = useRef<string>('');
   const safeHeading = Number.isFinite(headingGraus) ? headingGraus : 0;
@@ -180,6 +186,54 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       radaresLayersRef.current.push(marcadorRadar);
     });
   }, [mostrarRadares, listaRadares]);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    transitoLayersRef.current.forEach((l) => map.removeLayer(l));
+    transitoLayersRef.current = [];
+
+    if (!mostrarTransito || !incidentesTransito || incidentesTransito.length === 0) return;
+
+    incidentesTransito.forEach((inc) => {
+      const cor =
+        inc.tipo === 'corte_estrada'
+          ? '#ef4444'
+          : inc.tipo === 'acidente'
+          ? '#f97316'
+          : inc.tipo === 'engarrafamento'
+          ? '#eab308'
+          : '#38bdf8';
+      const emoji =
+        inc.tipo === 'corte_estrada'
+          ? '⛔'
+          : inc.tipo === 'acidente'
+          ? '💥'
+          : inc.tipo === 'engarrafamento'
+          ? '🚦'
+          : '🚧';
+
+      const icon = L.divIcon({
+        html: `<div style="width:28px;height:28px;border-radius:9999px;background:#0f172a;border:2.5px solid ${cor};display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,0.65);">${emoji}</div>`,
+        className: '',
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+      });
+
+      const marker = L.marker([inc.lat, inc.lng], { icon })
+        .bindPopup(
+          `<div style="font-family:sans-serif;min-width:190px;">
+            <strong style="color:${cor};">${emoji} ${inc.titulo} (${inc.via})</strong><br/>
+            <span style="font-size:12px;">${inc.descricao}</span><br/>
+            ${inc.atrasoMin > 0 ? `<strong>Atraso estimado: +${inc.atrasoMin} min</strong>` : ''}
+          </div>`
+        )
+        .addTo(map);
+
+      transitoLayersRef.current.push(marker);
+    });
+  }, [mostrarTransito, incidentesTransito]);
 
   // Marcador direcional da mota com bússola / heading
   useEffect(() => {

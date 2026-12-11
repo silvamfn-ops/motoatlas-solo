@@ -12,12 +12,25 @@ export interface ViagemGravada {
   id: string;
   nome: string;
   dataInicio: string;
+  dataFim?: string;
+  inicioIso?: string;
+  fimIso?: string;
   duracaoMin: number;
   distanciaKm: number;
   velocidadeMediaKmh: number;
   velocidadeMaxKmh: number;
   altitudeMaxM: number | null;
   pontos: PontoTelemetria[];
+}
+
+function formatarCarimboDataHora(dateObj: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const d = pad(dateObj.getDate());
+  const m = pad(dateObj.getMonth() + 1);
+  const y = dateObj.getFullYear();
+  const h = pad(dateObj.getHours());
+  const min = pad(dateObj.getMinutes());
+  return `${d}-${m}-${y} ${h}h${min}`;
 }
 
 export function gerarConteudoGPX(viagem: ViagemGravada): string {
@@ -29,7 +42,7 @@ export function gerarConteudoGPX(viagem: ViagemGravada): string {
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="MotoAtlas Solo Premium v1.5.0" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="MotoAtlas Solo Premium v1.8.0" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
     <name>${viagem.nome.replace(/[<>&'"]/g, '')}</name>
     <time>${viagem.pontos[0]?.timestampISO || new Date().toISOString()}</time>
@@ -49,11 +62,13 @@ export function descarregarFicheiroGPX(viagem: ViagemGravada): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const slug = viagem.nome
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   a.href = url;
-  a.download = `motoatlas-${slug || 'passeio'}.gpx`;
+  a.download = `motoatlas-${slug || 'log-gpx'}.gpx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -61,7 +76,7 @@ export function descarregarFicheiroGPX(viagem: ViagemGravada): void {
 }
 
 export function resumirTelemetria(
-  nome: string,
+  nomeBase: string,
   pontos: PontoTelemetria[],
   inicioMs: number
 ): ViagemGravada | null {
@@ -89,19 +104,25 @@ export function resumirTelemetria(
     }
   }
 
-  const duracaoMin = Math.max(1, Math.round((Date.now() - inicioMs) / 60000));
+  const fimDate = new Date();
+  const inicioDate = new Date(inicioMs);
+  const carimboInicio = formatarCarimboDataHora(inicioDate);
+  const carimboFim = formatarCarimboDataHora(fimDate);
+
+  const duracaoMin = Math.max(1, Math.round((fimDate.getTime() - inicioMs) / 60000));
   const distanciaKm = Number((distMetros / 1000).toFixed(1));
   const velocidadeMediaKmh = Math.round(somaVel / pontos.length);
 
+  const tituloBase = (nomeBase || 'Registo GPS').trim();
+  const nomeComDatas = `${tituloBase} [${carimboInicio} a ${carimboFim}]`;
+
   return {
     id: `trip_${Date.now()}`,
-    nome: nome || `Passeio ${new Date().toLocaleDateString('pt-PT')}`,
-    dataInicio: new Date(inicioMs).toLocaleString('pt-PT', {
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
+    nome: nomeComDatas,
+    dataInicio: carimboInicio,
+    dataFim: carimboFim,
+    inicioIso: inicioDate.toISOString(),
+    fimIso: fimDate.toISOString(),
     duracaoMin,
     distanciaKm,
     velocidadeMediaKmh,

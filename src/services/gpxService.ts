@@ -112,6 +112,8 @@ export function converterGPXParaRotaCompleta(
     passos,
     pontosNegrosRota,
     radaresRota,
+    incidentesTransitoRota: [],
+    nivelTransito: 'livre',
     pontosNegrosCount: pontosNegrosRota.length,
     pontosNegrosVias: viasPontosNegros,
     pontosAmostragem: extrairPontosAmostragem(coordsObj, tempoEstimadoMin, new Date()),

@@ -1,6 +1,32 @@
 // Evita o corte da primeira sílaba em intercomunicadores Bluetooth (Cardo, Sena, Interphone)
 // ao acordar o canal HFP/A2DP com um pulso suave de 320ms antes da voz TTS.
 
+export interface OpcaoVozPT {
+  voiceURI: string;
+  name: string;
+  lang: string;
+}
+
+export function listarVozesPortuguesas(): OpcaoVozPT[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  const voices = window.speechSynthesis.getVoices() || [];
+  const ptVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('pt'));
+
+  // Ordenar colocando pt-PT primeiro, depois pt-BR
+  ptVoices.sort((a, b) => {
+    const aPt = a.lang.toLowerCase().includes('pt-pt') ? 0 : 1;
+    const bPt = b.lang.toLowerCase().includes('pt-pt') ? 0 : 1;
+    if (aPt !== bPt) return aPt - bPt;
+    return a.name.localeCompare(b.name);
+  });
+
+  return ptVoices.map((v) => ({
+    voiceURI: v.voiceURI,
+    name: v.name,
+    lang: v.lang,
+  }));
+}
+
 function tocarPulsoAcordarIntercom(): Promise<void> {
   return new Promise((resolve) => {
     try {
@@ -32,7 +58,11 @@ function tocarPulsoAcordarIntercom(): Promise<void> {
   });
 }
 
-export async function falarComIntercom(texto: string, vozAtiva: boolean): Promise<void> {
+export async function falarComIntercom(
+  texto: string,
+  vozAtiva: boolean,
+  voiceURI?: string
+): Promise<void> {
   if (!vozAtiva || !texto || typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return;
   }
@@ -40,7 +70,20 @@ export async function falarComIntercom(texto: string, vozAtiva: boolean): Promis
     window.speechSynthesis.cancel();
     await tocarPulsoAcordarIntercom();
     const utter = new SpeechSynthesisUtterance(texto);
-    utter.lang = 'pt-PT';
+
+    const voices = window.speechSynthesis.getVoices() || [];
+    const selecionada =
+      (voiceURI && voices.find((v) => v.voiceURI === voiceURI)) ||
+      voices.find((v) => v.lang.toLowerCase() === 'pt-pt') ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
+
+    if (selecionada) {
+      utter.voice = selecionada;
+      utter.lang = selecionada.lang;
+    } else {
+      utter.lang = 'pt-PT';
+    }
+
     utter.rate = 1.02;
     window.speechSynthesis.speak(utter);
   } catch {}
