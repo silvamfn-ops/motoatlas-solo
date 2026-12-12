@@ -27,6 +27,12 @@ interface MapViewProps {
   onUserDragMap?: () => void;
 }
 
+function deltaAngularCurto(atual: number, alvo: number): number {
+  let diff = ((alvo - atual + 540) % 360) - 180;
+  if (diff === -180) diff = 180;
+  return diff;
+}
+
 export const FreeRideView: React.FC<MapViewProps> = ({
   origem,
   posicaoMoto,
@@ -49,6 +55,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   onUserDragMap,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const rotationWrapperRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layersRef = useRef<L.Layer[]>([]);
@@ -56,19 +63,45 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   const radaresLayersRef = useRef<L.Layer[]>([]);
   const transitoLayersRef = useRef<L.Layer[]>([]);
   const motoMarkerRef = useRef<L.Marker | null>(null);
+  const motoArrowInnerRef = useRef<HTMLDivElement | null>(null);
   const hasFittedBoundsRef = useRef<string>('');
   const safeHeading = Number.isFinite(headingGraus) ? headingGraus : 0;
+
+  // Refs para interpolação contínua a 60fps sem re-renders React
+  const targetPosRef = useRef<{ lat: number; lng: number } | null>(null);
+  const renderedPosRef = useRef<{ lat: number; lng: number } | null>(null);
+  const targetHeadingRef = useRef<number>(safeHeading);
+  const renderedHeadingRef = useRef<number>(safeHeading);
+  const seguirMotoRef = useRef<boolean>(seguirMoto);
+  const modoHeadingUpRef = useRef<boolean>(modoHeadingUp);
+
+  useEffect(() => {
+    targetHeadingRef.current = safeHeading;
+  }, [safeHeading]);
+
+  useEffect(() => {
+    seguirMotoRef.current = seguirMoto;
+  }, [seguirMoto]);
+
+  useEffect(() => {
+    modoHeadingUpRef.current = modoHeadingUp;
+  }, [modoHeadingUp]);
 
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
       zoomControl: false,
+      zoomAnimation: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
     }).setView([38.75, -9.15], 12);
 
     const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
+      keepBuffer: 4,
+      updateWhenZooming: false,
       className: modoClaro ? '' : 'osm-dark-tiles',
     }).addTo(map);
 
@@ -111,7 +144,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   useEffect(() => {
     const timer = setTimeout(() => {
       mapInstanceRef.current?.invalidateSize();
-    }, 120);
+    }, 100);
     return () => clearTimeout(timer);
   }, [layoutTrigger, modoHeadingUp]);
 
@@ -235,62 +268,133 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     });
   }, [mostrarTransito, incidentesTransito]);
 
-  // Marcador direcional da mota com bússola / heading
+  // Atualizar coordenada alvo da mota e criar marcador uma única vez
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !posicaoMoto || !Number.isFinite(posicaoMoto.lat) || !Number.isFinite(posicaoMoto.lng)) return;
 
-    const arrowSvg = `
-      <div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;transform:rotate(${safeHeading}deg);transition:transform 0.35s ease;">
-        <svg viewBox="0 0 40 40" width="36" height="36">
-          <circle cx="20" cy="20" r="17" fill="#020617" fill-opacity="0.88" stroke="#10b981" stroke-width="2.5"/>
-          <polygon points="20,6 30,29 20,23 10,29" fill="#10b981"/>
-        </svg>
-      </div>
-    `;
-
-    const icon = L.divIcon({
-      html: arrowSvg,
-      className: '',
-      iconSize: [36, 36],
-      iconAnchor: [18, 18],
-    });
-
-    if (motoMarkerRef.current) {
-      motoMarkerRef.current.setLatLng([posicaoMoto.lat, posicaoMoto.lng]);
-      motoMarkerRef.current.setIcon(icon);
-    } else {
-      motoMarkerRef.current = L.marker([posicaoMoto.lat, posicaoMoto.lng], { icon }).addTo(map);
+    targetPosRef.current = { lat: posicaoMoto.lat, lng: posicaoMoto.lng };
+    if (!renderedPosRef.current) {
+      renderedPosRef.current = { lat: posicaoMoto.lat, lng: posicaoMoto.lng };
     }
 
-    if (seguirMoto) {
-      map.invalidateSize();
-      const currentZoom = Number.isFinite(map.getZoom()) ? map.getZoom() : 16;
-      const targetZoom = Math.max(currentZoom, 16);
+    if (!motoMarkerRef.current) {
+      const arrowSvg = `
+        <div id="moto-cursor-arrow" style="width:38px;height:38px;display:flex;align-items:center;justify-content:center;will-change:transform;transform:rotate(${safeHeading}deg);">
+          <svg viewBox="0 0 40 40" width="38" height="38">
+            <circle cx="20" cy="20" r="17" fill="#020617" fill-opacity="0.9" stroke="#10b981" stroke-width="2.5"/>
+            <polygon points="20,6 30,29 20,23 10,29" fill="#10b981"/>
+          </svg>
+        </div>
+      `;
 
-      // Deslocar o centro do mapa ~22% para a frente da mota (look-ahead),
-      // colocando o ícone da mota no terço inferior do visor para antever muito mais rota!
-      const size = map.getSize();
-      const offsetPx = Math.round(size.y * 0.22);
-      const motoPoint = map.project([posicaoMoto.lat, posicaoMoto.lng], targetZoom);
+      const icon = L.divIcon({
+        html: arrowSvg,
+        className: '',
+        iconSize: [38, 38],
+        iconAnchor: [19, 19],
+      });
 
-      if (modoHeadingUp) {
-        // Como o contentor gira -safeHeading°, a direção "para cima" no ecrã corresponde ao azimute safeHeading°
-        const rad = (safeHeading * Math.PI) / 180;
-        const aheadPoint = L.point(
-          motoPoint.x + Math.sin(rad) * offsetPx,
-          motoPoint.y - Math.cos(rad) * offsetPx
-        );
-        const aheadLatLng = map.unproject(aheadPoint, targetZoom);
-        map.setView(aheadLatLng, targetZoom, { animate: false });
-      } else {
-        // Em modo Norte-Cima, desloca o centro para Norte (y - offsetPx)
-        const aheadPoint = L.point(motoPoint.x, motoPoint.y - offsetPx);
-        const aheadLatLng = map.unproject(aheadPoint, targetZoom);
-        map.setView(aheadLatLng, targetZoom, { animate: false });
+      motoMarkerRef.current = L.marker([posicaoMoto.lat, posicaoMoto.lng], { icon }).addTo(map);
+      const el = motoMarkerRef.current.getElement();
+      if (el) {
+        motoArrowInnerRef.current = el.querySelector('#moto-cursor-arrow');
       }
     }
-  }, [posicaoMoto, headingGraus, seguirMoto, modoHeadingUp, safeHeading]);
+  }, [posicaoMoto, safeHeading]);
+
+  // Loop contínuo a 60fps para rotação instantânea da bússola e deslizamento fluido do mapa
+  useEffect(() => {
+    let rafId: number;
+    let lastTs = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
+      // Suavização exponencial independente da taxa de atualização (60Hz / 120Hz ProMotion)
+      const alphaRot = 1 - Math.exp(-16 * dt);
+      const alphaPos = 1 - Math.exp(-10 * dt);
+
+      const diffAng = deltaAngularCurto(renderedHeadingRef.current, targetHeadingRef.current);
+      if (Math.abs(diffAng) > 0.05) {
+        renderedHeadingRef.current = (renderedHeadingRef.current + diffAng * alphaRot + 360) % 360;
+      } else {
+        renderedHeadingRef.current = targetHeadingRef.current;
+      }
+
+      const angAtual = renderedHeadingRef.current;
+
+      // 1. Aplicar rotação GPU direta no contentor do mapa
+      if (rotationWrapperRef.current) {
+        if (modoHeadingUpRef.current && seguirMotoRef.current) {
+          rotationWrapperRef.current.style.transform = `translate3d(0,0,0) scale(1.45) rotate(${-angAtual.toFixed(2)}deg)`;
+        } else {
+          rotationWrapperRef.current.style.transform = 'translate3d(0,0,0) scale(1) rotate(0deg)';
+        }
+      }
+
+      // 2. Rodar a seta da mota em sincronia
+      if (motoMarkerRef.current) {
+        if (!motoArrowInnerRef.current) {
+          const el = motoMarkerRef.current.getElement();
+          if (el) motoArrowInnerRef.current = el.querySelector('#moto-cursor-arrow');
+        }
+        if (motoArrowInnerRef.current) {
+          motoArrowInnerRef.current.style.transform = `rotate(${angAtual.toFixed(2)}deg)`;
+        }
+      }
+
+      // 3. Interpolar posição da mota e câmara look-ahead
+      const map = mapInstanceRef.current;
+      const targetPos = targetPosRef.current;
+      const currPos = renderedPosRef.current;
+
+      if (map && targetPos && currPos && motoMarkerRef.current) {
+        const dLat = targetPos.lat - currPos.lat;
+        const dLng = targetPos.lng - currPos.lng;
+        // Se for um salto grande (> ~300m, ex.: início de rota), salta direto
+        if (Math.abs(dLat) > 0.003 || Math.abs(dLng) > 0.003) {
+          currPos.lat = targetPos.lat;
+          currPos.lng = targetPos.lng;
+        } else {
+          currPos.lat += dLat * alphaPos;
+          currPos.lng += dLng * alphaPos;
+        }
+
+        motoMarkerRef.current.setLatLng([currPos.lat, currPos.lng]);
+
+        if (seguirMotoRef.current) {
+          const currentZoom = Number.isFinite(map.getZoom()) ? map.getZoom() : 16;
+          const targetZoom = Math.max(currentZoom, 16);
+          const size = map.getSize();
+          if (size.y > 0) {
+            const offsetPx = Math.round(size.y * 0.22);
+            const motoPoint = map.project([currPos.lat, currPos.lng], targetZoom);
+
+            if (modoHeadingUpRef.current) {
+              const rad = (angAtual * Math.PI) / 180;
+              const aheadPoint = L.point(
+                motoPoint.x + Math.sin(rad) * offsetPx,
+                motoPoint.y - Math.cos(rad) * offsetPx
+              );
+              const aheadLatLng = map.unproject(aheadPoint, targetZoom);
+              map.setView(aheadLatLng, targetZoom, { animate: false });
+            } else {
+              const aheadPoint = L.point(motoPoint.x, motoPoint.y - offsetPx);
+              const aheadLatLng = map.unproject(aheadPoint, targetZoom);
+              map.setView(aheadLatLng, targetZoom, { animate: false });
+            }
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -371,23 +475,14 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     }
   }, [origem, paragemIntermedia, destino, rotas, rotaAtivaId, onSelectRota, seguirMoto]);
 
-  // Quando Heading-Up está ativo, o contentor expande (145%) e roda no sentido oposto ao rumo
-  const rotationStyle =
-    modoHeadingUp && seguirMoto
-      ? {
-          transform: `scale(1.45) rotate(${-safeHeading}deg)`,
-        }
-      : {
-          transform: 'scale(1) rotate(0deg)',
-        };
-
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950">
       <div
-        ref={mapContainerRef}
-        style={rotationStyle}
+        ref={rotationWrapperRef}
         className="w-full h-full min-h-[220px] z-0 map-heading-wrapper"
-      />
+      >
+        <div ref={mapContainerRef} className="w-full h-full" />
+      </div>
     </div>
   );
 };

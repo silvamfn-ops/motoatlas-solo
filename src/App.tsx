@@ -107,6 +107,28 @@ const LOCAIS_INICIAIS: LocalPonto[] = [
   },
 ];
 
+function formatarDistanciaNatural(metros: number): string {
+  const m = Math.max(0, Math.round(metros));
+  if (m < 1000) return `${m} m`;
+  const km = Math.floor(m / 1000);
+  const restoM = m % 1000;
+  if (restoM === 0) return `${km} km`;
+  return `${km} km ${restoM} m`;
+}
+
+function formatarDistanciaVoz(metros: number): string {
+  const m = Math.max(0, Math.round(metros));
+  if (m < 1000) return `${m} metros`;
+  const km = Math.floor(m / 1000);
+  const restoM = Math.round((m % 1000) / 50) * 50;
+  const labelKm = km === 1 ? '1 quilómetro' : `${km} quilómetros`;
+  if (restoM === 0 || restoM === 1000) {
+    const kmFinal = restoM === 1000 ? km + 1 : km;
+    return kmFinal === 1 ? '1 quilómetro' : `${kmFinal} quilómetros`;
+  }
+  return `${labelKm} e ${restoM} metros`;
+}
+
 export default function App() {
   const [mostrarSplash, setMostrarSplash] = useState<boolean>(true);
 
@@ -238,6 +260,8 @@ export default function App() {
     lng: -9.3358,
   });
   const [headingGpsGraus, setHeadingGpsGraus] = useState<number>(0);
+  const velocidadeAtualRef = useRef<number>(0);
+  const bussolaAutorizadaRef = useRef<boolean>(false);
   const [altitudeGpsMetros, setAltitudeGpsMetros] = useState<number | null>(null);
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
@@ -466,7 +490,7 @@ export default function App() {
           }
           const distArredondada =
             distM >= 1000
-              ? `${(distM / 1000).toFixed(1).replace('.0', '')} quilómetros`
+              ? formatarDistanciaVoz(distM)
               : `${Math.max(50, Math.round(distM / 50) * 50)} metros`;
           return `A ${distArredondada}, ${p.instrucao}${alvoVia}.`;
         };
@@ -776,6 +800,63 @@ export default function App() {
     }
   }, [modoConducaoLivre, posicaoGpsAtual, appEncerrada]);
 
+  // Bússola inercial em tempo real (iOS webkitCompassHeading + Android deviceorientation)
+  // Atua instantaneamente parado ou a baixa velocidade (< 8 km/h) ao mexer o telemóvel/guiador
+  const ativarBussolaDispositivo = async () => {
+    if (bussolaAutorizadaRef.current) return;
+    try {
+      const DeviceOrientationEvt = window.DeviceOrientationEvent as any;
+      if (DeviceOrientationEvt && typeof DeviceOrientationEvt.requestPermission === 'function') {
+        const res = await DeviceOrientationEvt.requestPermission();
+        if (res === 'granted') {
+          bussolaAutorizadaRef.current = true;
+        }
+      } else {
+        bussolaAutorizadaRef.current = true;
+      }
+    } catch {
+      // ignora se o utilizador recusar ou não houver sensor
+    }
+  };
+
+  useEffect(() => {
+    if (appEncerrada) return;
+    let ultimoUpdateBussolaMs = 0;
+
+    const handleOrientation = (event: DeviceOrientationEvent) => {
+      // Acima de 8 km/h prevalece o rumo GPS para estabilidade total com o motor ligado
+      if (velocidadeAtualRef.current >= 8) return;
+
+      const now = performance.now();
+      if (now - ultimoUpdateBussolaMs < 32) return; // ~30 Hz de leitura de sensor
+      ultimoUpdateBussolaMs = now;
+
+      const evAny = event as any;
+      let headingDeg: number | null = null;
+
+      if (typeof evAny.webkitCompassHeading === 'number' && !Number.isNaN(evAny.webkitCompassHeading)) {
+        headingDeg = evAny.webkitCompassHeading;
+      } else if (event.alpha !== null && typeof event.alpha === 'number') {
+        headingDeg = (360 - event.alpha) % 360;
+      }
+
+      if (headingDeg !== null && Number.isFinite(headingDeg)) {
+        // Compensar orientação do ecrã (Portrait vs Landscape no suporte da mota)
+        const screenAngle =
+          (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
+        const ajustado = (headingDeg + screenAngle + 360) % 360;
+        setHeadingGpsGraus(Math.round(ajustado));
+      }
+    };
+
+    window.addEventListener('deviceorientationabsolute' as any, handleOrientation, true);
+    window.addEventListener('deviceorientation', handleOrientation, true);
+    return () => {
+      window.removeEventListener('deviceorientationabsolute' as any, handleOrientation, true);
+      window.removeEventListener('deviceorientation', handleOrientation, true);
+    };
+  }, [appEncerrada]);
+
   // Monitorização contínua GPS + Heading + Altitude + Odómetro + Blackbox
   useEffect(() => {
     if (appEncerrada || !navigator.geolocation) return;
@@ -787,8 +868,18 @@ export default function App() {
           lng: pos.coords.longitude,
         };
 
-        // Calcular rumo (heading) por bússola GPS ou deslocamento entre coordenadas
-        if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)) {
+        const velInstantaneaKmh =
+          typeof pos.coords.speed === 'number' && pos.coords.speed >= 0
+            ? pos.coords.speed * 3.6
+            : 0;
+        velocidadeAtualRef.current = velInstantaneaKmh;
+
+        // Calcular rumo (heading) GPS em andamento (>= 6 km/h) para evitar trepidação magnético-elétrica
+        if (
+          typeof pos.coords.heading === 'number' &&
+          !Number.isNaN(pos.coords.heading) &&
+          velInstantaneaKmh >= 6
+        ) {
           setHeadingGpsGraus(Math.round(pos.coords.heading));
         } else if (ultimaPosicaoRef.current) {
           const distMov = calcularDistanciaMetros(
@@ -865,6 +956,7 @@ export default function App() {
   }, [appEncerrada, emNavegacao, modoConducaoLivre]);
 
   const iniciarConducaoLivre = () => {
+    void ativarBussolaDispositivo();
     pontosGravacaoRef.current = [];
     inicioGravacaoTsRef.current = Date.now();
     ultimaConsultaViaPosRef.current = null;
@@ -1102,6 +1194,7 @@ export default function App() {
   };
 
   const iniciarTrajetoParaDestino = (dest: LocalPonto) => {
+    void ativarBussolaDispositivo();
     setModoTrilhoGpxAtivo(false);
     setParagemIntermedia(null);
     if (posicaoGpsAtual) {
@@ -2203,7 +2296,7 @@ export default function App() {
               type="submit"
               className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
             >
-              Guardar (v1.9.5)
+              Guardar (v1.9.7)
             </button>
           </div>
         </form>
@@ -2242,11 +2335,12 @@ export default function App() {
   const distanciaExibidaMetros = Math.max(
     0,
     Math.round(
-      distanciaAteManobraMetros !== null && Number.isFinite(distanciaAteManobraMetros) && distanciaAteManobraMetros < 5000
+      distanciaAteManobraMetros !== null && Number.isFinite(distanciaAteManobraMetros)
         ? distanciaAteManobraMetros
         : passoAtual?.distanciaMetros ?? 0
     )
   );
+  const distanciaExibidaTexto = formatarDistanciaNatural(distanciaExibidaMetros);
 
   const horaChegadaPrevista = rotaSelecionada
     ? new Date(Date.now() + rotaSelecionada.tempoEstimadoMin * 60_000).toLocaleTimeString('pt-PT', {
@@ -2257,7 +2351,7 @@ export default function App() {
 
   const lerAlertasVoz = () => {
     const msgManobra = passoAtual
-      ? `Em ${distanciaExibidaMetros} metros, ${passoAtual.instrucao} na ${passoAtual.rua}.`
+      ? `Em ${formatarDistanciaVoz(distanciaExibidaMetros)}, ${passoAtual.instrucao} na ${passoAtual.rua}.`
       : '';
     const msgRad =
       rotaSelecionada && rotaSelecionada.radaresRota.length > 0
@@ -2280,7 +2374,7 @@ export default function App() {
     setDistanciaAteManobraMetros(null);
     const p = passosLista[proxIdx];
     if (p) {
-      falarTexto(`Em ${p.distanciaMetros} metros, ${p.instrucao} na ${p.rua}.`);
+      falarTexto(`Em ${formatarDistanciaVoz(p.distanciaMetros)}, ${p.instrucao} na ${p.rua}.`);
     }
   };
 
@@ -2601,7 +2695,7 @@ export default function App() {
                 <span
                   className={`text-6xl font-black tracking-tight ${corDestaqueTextCls} leading-none`}
                 >
-                  {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
+                  {passoAtual ? distanciaExibidaTexto : 'Em rota'}
                 </span>
                 {etiquetaSaidaRotunda && (
                   <span
@@ -2668,9 +2762,9 @@ export default function App() {
 
               <div className="flex flex-col items-start">
                 <span
-                  className={`text-5xl font-black tracking-tight ${corDestaqueTextCls} leading-none`}
+                  className={`${distanciaExibidaMetros >= 1000 ? 'text-3xl sm:text-4xl' : 'text-5xl'} font-black tracking-tight ${corDestaqueTextCls} leading-none`}
                 >
-                  {passoAtual ? `${distanciaExibidaMetros} m` : 'Em rota'}
+                  {passoAtual ? distanciaExibidaTexto : 'Em rota'}
                 </span>
                 {etiquetaSaidaRotunda && (
                   <span
@@ -2811,7 +2905,7 @@ export default function App() {
             </span>
             <span className="truncate font-bold">
               {proximoPasso
-                ? `${proximoPasso.instrucao} (${proximoPasso.rua}) +${proximoPasso.distanciaMetros}m`
+                ? `${proximoPasso.instrucao} (${proximoPasso.rua}) +${formatarDistanciaNatural(proximoPasso.distanciaMetros)}`
                 : 'Destino final'}
             </span>
           </div>
@@ -3182,7 +3276,7 @@ export default function App() {
                     <div className="flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5">
                         <span className="text-xl font-extrabold text-white leading-none">
-                          {passoAtual ? `${distanciaExibidaMetros} m` : 'Agora'}
+                          {passoAtual ? distanciaExibidaTexto : 'Agora'}
                         </span>
                         {etiquetaSaidaRotunda && (
                           <span className="bg-amber-500 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md">
@@ -3235,7 +3329,7 @@ export default function App() {
                       </span>
                     </div>
                     <span className="text-[11px] font-extrabold text-amber-400 shrink-0">
-                      +{proximoPasso.distanciaMetros} m
+                      +{formatarDistanciaNatural(proximoPasso.distanciaMetros)}
                     </span>
                   </div>
                 )}
@@ -3529,7 +3623,7 @@ export default function App() {
 
         <div className="absolute top-3 right-3 z-[1000] flex items-center gap-1.5 sm:gap-2">
           <button
-            onClick={() => setModoHeadingUp(!modoHeadingUp)}
+            onClick={() => { void ativarBussolaDispositivo(); setModoHeadingUp(!modoHeadingUp); }}
             title={modoHeadingUp ? 'Orientação: Sentido da Marcha (Heading-Up)' : 'Orientação: Norte Fixo'}
             className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
               modoHeadingUp
