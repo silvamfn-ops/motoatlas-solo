@@ -1,16 +1,15 @@
-# MotoAtlas Solo Premium (v1.9.7)
+# MotoAtlas Solo (v2.6.4)
 
-Cockpit GPS completo para motociclistas com navegação ponto-a-ponto, **Modo Condução Livre**, **Copiloto IA (Gemini)**, **Trânsito em Tempo Real (TomTom Live)** e **Ecrã Preto OLED de Alto Contraste**.
+Cockpit GPS autónomo e 100% offline para motociclistas, construído com **React + TypeScript + Tailwind + MapLibre GL JS (PMTiles)**.
 
-## Funcionalidades Incluídas (v1.9.7)
-- **Trânsito, Acidentes & Cortes de Estrada em Tempo Real (TomTom Live):** Deteção de incidentes na rota e num raio de 12 km, cálculo de atrasos no Copiloto IA, marcadores no mapa (`⛔`, `💥`, `🚦`, `🚧`), botão rápido no mapa e alertas por voz.
-- **Voz Sincronizada & Seletor de Voz Portuguesa:** Avisos turn-by-turn sincronizados aos 300 m / 500 m e 65 m, com escolha da voz portuguesa instalada e botão de teste nas Definições.
-- **Ecrã Preto OLED Personalizável:** Sinais e rotundas em negrito extra-forte com escolha de cores néon/primárias (Amarelo, Verde, Azul Claro, Branco, Laranja) e leitura ampliada da velocidade e limite máximo da via.
-- **Diário de Bordo GPX Inteligente:** Gravação automática com carimbo de data/hora de início e fim no nome do ficheiro e remoção automática da memória interna após exportação `.GPX`.
-- **Radares SINCRO + OSM Dinâmicos & Pontos Negros ANSR:** Alertas visuais e sonoros em Portugal e Espanha.
+## Destaques da Arquitetura v2.6.4
+- **Motor Vetorial GPU a 60 fps (`MapLibre GL JS`):** Rotação fluida de 360° sincronizada com a bússola inercial e inclinação 3D em modo *Heading-Up*.
+- **Mapas Vetoriais Offline por Região (`.pmtiles`):** Suporte multi-região (Portugal Continental, Andaluzia, Extremadura, Galiza, Pirenéus & Sul de França) com troca automática por fronteira GPS e downloader integrado.
+- **Ecrã Preto OLED & Modo Sol / LCD:** Leitura de alto contraste com setas reforçadas, antevisão de faixas (*Lane Guidance*) e distâncias naturais (`m` até 999 m, `km + m` a partir de 1000 m).
+- **Diário de Bordo GPX + Aprendizagem Local de Hábitos:** Exportação `.GPX` com velocidade ponto-a-ponto e aprendizagem local de corredores e ritmos habituais (100% no dispositivo, sem nuvem).
 
-## Instalação e Build
-```bash
-npm install
-npm run build
-```
+## Instalação Limpa (GitHub Pages)
+1. Criar um novo repositório público no GitHub (ex.: `motoatlas-solo-v2`).
+2. Carregar todos os ficheiros deste pacote para a branch `main`.
+3. Em **Settings → Pages → Source**, selecionar **GitHub Actions**.
+4. Aguardar o visto verde em **Actions** e adicionar o URL ao ecrã principal do iPhone (**Partilhar → Ecrã principal**).

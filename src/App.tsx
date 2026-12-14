@@ -7,6 +7,9 @@ import {
   X,
   Plus,
   MapPin,
+  Star,
+  Home,
+  Briefcase,
   Upload,
   Download,
   Volume2,
@@ -37,8 +40,30 @@ import {
   Radio,
   Wrench,
   Sparkles,
+  Lock,
+  Unlock,
+  Smartphone,
+  Route,
+  User,
+  ChevronDown,
+  Map as MapIcon,
 } from 'lucide-react';
+import maplibregl from 'maplibre-gl';
 import { FreeRideView } from './components/FreeRideView';
+import {
+  carregarUrlsCatalogoRegioes,
+  descarregarRegiaoPMTilesPorUrl,
+  EstiloMapaTipo,
+  PerspetivaMapaTipo,
+  formatarTamanhoMB,
+  guardarUrlsCatalogoRegioes,
+  inicializarProtocoloPMTiles,
+  obterRegioesOfflineGuardadas,
+  REGIOES_IBERIA_PRESETS,
+  RegiaoOfflinePMTiles,
+  registarArquivoPMTilesRegiao,
+  removerRegiaoPMTiles,
+} from './services/offlineVectorMapService';
 import { AiRouteSelector, ModoNavegacao } from './components/AiRouteSelector';
 import { ManeuverArrow, LaneGuidanceBar } from './components/ManeuverArrow';
 import { MotoBrandLogo } from './components/MotoBrandLogo';
@@ -59,6 +84,7 @@ import {
 } from './services/habitLearningService';
 import { consultarIncidentesEmRaio, IncidenteTransito } from './services/trafficService';
 import {
+  analisarProximidadeRota,
   calcularBearingGraus,
   calcularDistanciaMetros,
   distanciaMinimaARotaMetros,
@@ -154,6 +180,23 @@ export default function App() {
     Number(localStorage.getItem('excesso_velocidade_kmh') || 10)
   );
 
+  // Dados da Mota & Condutor
+  const [modeloMota, setModeloMota] = useState<string>(
+    () => localStorage.getItem('motoatlas_modelo_mota') || ''
+  );
+  const [matriculaMota, setMatriculaMota] = useState<string>(
+    () => localStorage.getItem('motoatlas_matricula_mota') || ''
+  );
+  const [capacidadeDepositoL, setCapacidadeDepositoL] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_capacidade_deposito_l') || 15)
+  );
+  const [consumoMedioL100, setConsumoMedioL100] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_consumo_medio_l100') || 5.2)
+  );
+  const [nomeCondutor, setNomeCondutor] = useState<string>(
+    () => localStorage.getItem('motoatlas_nome_condutor') || ''
+  );
+
   // Autonomia e Manutenção da Mota
   const [autonomiaDepositoKm, setAutonomiaDepositoKm] = useState<number>(() =>
     Number(localStorage.getItem('motoatlas_autonomia_deposito') || 280)
@@ -164,6 +207,13 @@ export default function App() {
   const [kmDesdeLubrificacao, setKmDesdeLubrificacao] = useState<number>(() =>
     Number(localStorage.getItem('motoatlas_km_corrente') || 0)
   );
+  const [kmTotaisApp, setKmTotaisApp] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_km_totais_app') || 0)
+  );
+  const [orientacaoFixa, setOrientacaoFixa] = useState<'auto' | 'portrait' | 'landscape'>(() => {
+    const saved = localStorage.getItem('motoatlas_orientacao_fixa');
+    return saved === 'portrait' || saved === 'landscape' ? saved : 'auto';
+  });
 
   const [iaAtiva, setIaAtiva] = useState<boolean>(true);
   const [vozAtiva, setVozAtiva] = useState<boolean>(true);
@@ -177,6 +227,9 @@ export default function App() {
     () =>
       (localStorage.getItem('motoatlas_cor_ecra_preto') as any) || 'amarelo_neon'
   );
+  const [corRotaFluorescente, setCorRotaFluorescente] = useState<string>(
+    () => localStorage.getItem('motoatlas_cor_rota_fluorescente') || 'auto'
+  );
   const [alertasPontosNegrosAtivos, setAlertasPontosNegrosAtivos] = useState<boolean>(true);
   const [alertasTransitoAtivos, setAlertasTransitoAtivos] = useState<boolean>(
     () => localStorage.getItem('motoatlas_transito_ativo') !== 'false'
@@ -184,7 +237,36 @@ export default function App() {
   const [alertasRadaresAtivos, setAlertasRadaresAtivos] = useState<boolean>(true);
   const [modoHeadingUp, setModoHeadingUp] = useState<boolean>(true);
   const [ecraInteiro, setEcraInteiro] = useState<boolean>(false);
-  const [mapaClaro, setMapaClaro] = useState<boolean>(false);
+  const [estiloMapa, setEstiloMapa] = useState<EstiloMapaTipo>(() => {
+    const saved = localStorage.getItem('motoatlas_estilo_mapa');
+    return saved === 'dia' ? 'dia' : 'noite';
+  });
+  const [perspetivaMapa, setPerspetivaMapa] = useState<PerspetivaMapaTipo>(() => {
+    const saved = localStorage.getItem('motoatlas_perspetiva_mapa');
+    if (saved === '2d' || saved === '3d_simples' || saved === 'bird_view' || saved === 'carta_militar') {
+      return saved;
+    }
+    return localStorage.getItem('motoatlas_mapa_3d') === 'false' ? '2d' : '3d_simples';
+  });
+  const mapaClaro = perspetivaMapa === 'carta_militar' || estiloMapa === 'dia';
+  const mapaModo3D = perspetivaMapa === '3d_simples' || perspetivaMapa === 'bird_view';
+  const [pontoLongPress, setPontoLongPress] = useState<{ lat: number; lng: number } | null>(null);
+  const [nomePontoLongPress, setNomePontoLongPress] = useState<string>('');
+  const [menuMapaAberto, setMenuMapaAberto] = useState<boolean>(false);
+  const [regioesOffline, setRegioesOffline] = useState<RegiaoOfflinePMTiles[]>(() =>
+    obterRegioesOfflineGuardadas()
+  );
+  const [urlsCatalogoRegioes, setUrlsCatalogoRegioes] = useState<Record<string, string>>(() =>
+    carregarUrlsCatalogoRegioes()
+  );
+  const [urlDownloadDiretoPMTiles, setUrlDownloadDiretoPMTiles] = useState<string>('');
+  const [progressoDownloadPMTiles, setProgressoDownloadPMTiles] = useState<{
+    percentagem: number | null;
+    texto: string;
+  } | null>(null);
+  const abortDownloadPMTilesRef = useRef<AbortController | null>(null);
+  const [offlineMapVersion, setOfflineMapVersion] = useState<number>(0);
+  const pmtilesInputRef = useRef<HTMLInputElement>(null);
   const [wakeLockAtivo, setWakeLockAtivo] = useState<boolean>(false);
 
   const [appEncerrada, setAppEncerrada] = useState<boolean>(false);
@@ -197,7 +279,24 @@ export default function App() {
   const [resumoPosViagem, setResumoPosViagem] = useState<{
     viagem: ViagemGravada;
     encerrarDepois: boolean;
+    destinoViagem?: LocalPonto | null;
   } | null>(null);
+  const [nomeFavoritoChegada, setNomeFavoritoChegada] = useState<string>('');
+  const [editandoFavoritoChegada, setEditandoFavoritoChegada] = useState<boolean>(false);
+  const [manobraFocadaMapa, setManobraFocadaMapa] = useState<{
+    lat: number;
+    lng: number;
+    instrucao: string;
+    trigger: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!manobraFocadaMapa) return;
+    const timer = window.setTimeout(() => {
+      setManobraFocadaMapa(null);
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [manobraFocadaMapa]);
 
   const [locaisSalvos, setLocaisSalvos] = useState<LocalPonto[]>(() => {
     try {
@@ -209,6 +308,12 @@ export default function App() {
   });
   const [novoLocalQuery, setNovoLocalQuery] = useState('');
   const [adicionandoLocal, setAdicionandoLocal] = useState(false);
+  const [mostrarInputFavorito, setMostrarInputFavorito] = useState(false);
+  const [modalSalvarAtalhoDestino, setModalSalvarAtalhoDestino] = useState(false);
+  const [nomeAtalhoDestino, setNomeAtalhoDestino] = useState('');
+  const [confirmarResetTotal, setConfirmarResetTotal] = useState(false);
+  const [abaConfigAberta, setAbaConfigAberta] = useState<'mota' | 'condutor' | 'aplicacao' | 'mapas' | null>('mota');
+  const [abaLogotipoAberta, setAbaLogotipoAberta] = useState<boolean>(false);
 
   const [rotasGpxSalvas, setRotasGpxSalvas] = useState<RotaGPXSalva[]>(() => {
     try {
@@ -263,6 +368,16 @@ export default function App() {
   const velocidadeAtualRef = useRef<number>(0);
   const bussolaAutorizadaRef = useRef<boolean>(false);
   const [altitudeGpsMetros, setAltitudeGpsMetros] = useState<number | null>(null);
+  const [inclinacaoMotaGraus, setInclinacaoMotaGraus] = useState<number>(0);
+  const [taraInclinacaoGraus, setTaraInclinacaoGraus] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_tara_inclinacao') || 0)
+  );
+  const [maxInclinacaoSessao, setMaxInclinacaoSessao] = useState<{ esq: number; dir: number }>({
+    esq: 0,
+    dir: 0,
+  });
+  const inclinacaoBrutaRef = useRef<number>(0);
+  const inclinacaoAtualRef = useRef<number>(0);
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
@@ -271,6 +386,7 @@ export default function App() {
   const passosAnunciadosRef = useRef<Set<string>>(new Set());
   const [distanciaAteManobraMetros, setDistanciaAteManobraMetros] = useState<number | null>(null);
   const [seguirMotoNoMapa, setSeguirMotoNoMapa] = useState<boolean>(true);
+  const [recenterTrigger, setRecenterTrigger] = useState<number>(0);
   const [aRecalcularRota, setARecalcularRota] = useState<boolean>(false);
   const [modoTrilhoGpxAtivo, setModoTrilhoGpxAtivo] = useState<boolean>(false);
   const [modoConducaoLivre, setModoConducaoLivre] = useState<boolean>(false);
@@ -289,6 +405,8 @@ export default function App() {
   const inicioGravacaoTsRef = useRef<number>(Date.now());
   const ultimaPosicaoRef = useRef<{ lat: number; lng: number } | null>(null);
   const touchStartXRef = useRef<number | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const touchMultiFingerRef = useRef<boolean>(false);
 
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
@@ -366,6 +484,36 @@ export default function App() {
   }, [kmDesdeLubrificacao]);
 
   useEffect(() => {
+    localStorage.setItem('motoatlas_km_totais_app', String(kmTotaisApp));
+  }, [kmTotaisApp]);
+
+  useEffect(() => {
+    localStorage.setItem('motoatlas_orientacao_fixa', orientacaoFixa);
+    const aplicarBloqueioOrientacao = async () => {
+      const orientation = (screen as any)?.orientation;
+      if (orientacaoFixa === 'auto') {
+        document.documentElement.removeAttribute('data-forced-orientation');
+        if (orientation && orientation.unlock) {
+          try {
+            orientation.unlock();
+          } catch {}
+        }
+        return;
+      }
+
+      document.documentElement.setAttribute('data-forced-orientation', orientacaoFixa);
+      if (orientation && orientation.lock) {
+        try {
+          await orientation.lock(orientacaoFixa);
+        } catch {
+          // Em iOS Safari / WebView sem suporte nativo a orientation.lock, o atributo data-forced-orientation força a rotação via CSS
+        }
+      }
+    };
+    aplicarBloqueioOrientacao();
+  }, [orientacaoFixa]);
+
+  useEffect(() => {
     const atualizarVozes = () => {
       const lista = listarVozesPortuguesas();
       if (lista.length > 0) setVozesPtDisponiveis(lista);
@@ -382,6 +530,18 @@ export default function App() {
     },
     [vozAtiva, vozPtUri]
   );
+
+  const alternarSilenciarAlertas = useCallback(() => {
+    setVozAtiva((prev) => {
+      const novoEstado = !prev;
+      if (!novoEstado && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
+      }
+      return novoEstado;
+    });
+  }, []);
 
   // WakeLock para manter ecrã sempre ligado durante a condução
   useEffect(() => {
@@ -485,9 +645,23 @@ export default function App() {
         const formatarTextoManobra = (p: typeof passoCorrente, distM: number) => {
           const alvoVia =
             p.rua && p.rua !== 'Via sem nome' ? ` para ${p.rua}` : '';
+          const ehRotunda = isManobraRotunda(p.tipoManobra, p.modificador);
+
+          // À entrada imediata da manobra (<= 70m): instrução direta e curta, sem repetir distância nem "na rotunda"
           if (distM <= 70) {
+            if (ehRotunda) {
+              if (typeof p.saidaRotunda === 'number' && p.saidaRotunda > 0) {
+                return `Saia na ${p.saidaRotunda}.ª saída${alvoVia}.`;
+              }
+              const instrCurta = p.instrucao
+                .replace(/^na rotunda,?\s*/i, '')
+                .replace(/^sair/i, 'saia');
+              return `${instrCurta.charAt(0).toUpperCase()}${instrCurta.slice(1)}${alvoVia}.`;
+            }
             return `Agora, ${p.instrucao}${alvoVia}.`;
           }
+
+          // Pré-aviso com distância (ex.: 200m / 300m): mantém contexto completo
           const distArredondada =
             distM >= 1000
               ? formatarDistanciaVoz(distM)
@@ -529,24 +703,38 @@ export default function App() {
     }
 
     if (!modoTrilhoGpxAtivo && rotaSelecionada.coordenadas.length > 2) {
-      const distLinha = distanciaMinimaARotaMetros(
+      const { distanciaMetros: distLinha, rumoSegmentoGraus } = analisarProximidadeRota(
         posicaoGpsAtual.lat,
         posicaoGpsAtual.lng,
         rotaSelecionada.coordenadas
       );
 
-      if (distLinha > 75) {
+      // Tolerância adaptativa à imprecisão GPS urbana para eliminar falsos "fora de rota"
+      const margemGpsUrbana = Math.min(60, Math.round((precisaoGpsMetros || 15) * 1.6));
+      const limiarForaRotaM = Math.max(95, 70 + margemGpsUrbana);
+
+      if (distLinha > limiarForaRotaM) {
         contadorForaRotaRef.current += 1;
         const agora = Date.now();
         if (
-          contadorForaRotaRef.current >= 2 &&
+          contadorForaRotaRef.current >= 3 &&
           !aRecalcularRota &&
-          agora - ultimoRecalculoTsRef.current > 15000
+          agora - ultimoRecalculoTsRef.current > 16000
         ) {
           ultimoRecalculoTsRef.current = agora;
           contadorForaRotaRef.current = 0;
           setARecalcularRota(true);
-          falarTexto('Fora da rota. A recalcular novo trajeto.');
+
+          const diffRumo = Math.abs(
+            ((headingGpsGraus - rumoSegmentoGraus + 540) % 360) - 180
+          );
+          const sentidoInverso = velocidadeAtualKmh >= 6 && diffRumo > 125;
+
+          if (sentidoInverso) {
+            falarTexto('Fora de rota, faça inversão de marcha.');
+          } else {
+            falarTexto('Fora de rota. A recalcular novo trajeto.');
+          }
 
           calcularRotasAlternativas(
             {
@@ -565,6 +753,16 @@ export default function App() {
                 passosAnunciadosRef.current.clear();
                 setIndicePassoAtivo(0);
                 setRotaManualId(null);
+
+                const primeiroPasso = novasRotas[0]?.passos?.[0];
+                const exigeInversao =
+                  !sentidoInverso &&
+                  primeiroPasso &&
+                  (primeiroPasso.modificador === 'uturn' ||
+                    /invers[aã]o/i.test(primeiroPasso.instrucao || ''));
+                if (exigeInversao) {
+                  falarTexto('Fora de rota, faça inversão de marcha.');
+                }
               }
             })
             .finally(() => {
@@ -721,9 +919,29 @@ export default function App() {
     if (maisProximo && !incidentesAnunciadosRef.current.has(maisProximo.incidente.id)) {
       incidentesAnunciadosRef.current.add(maisProximo.incidente.id);
       const inc = maisProximo.incidente;
-      falarTexto(
-        `Alerta de trânsito a ${maisProximo.distanciaMetros} metros na ${inc.via}. ${inc.titulo}. ${inc.descricao}.`
-      );
+
+      // Automatismo IA: reduz avisos sonoros de engarrafamento/trânsito parado em ambiente urbano e hora de ponta
+      const agoraDt = new Date();
+      const diaSemana = agoraDt.getDay(); // 1..5 dias úteis
+      const minutosDia = agoraDt.getHours() * 60 + agoraDt.getMinutes();
+      const emHoraPonta =
+        diaSemana >= 1 &&
+        diaSemana <= 5 &&
+        ((minutosDia >= 7 * 60 + 30 && minutosDia <= 10 * 60) ||
+          (minutosDia >= 17 * 60 && minutosDia <= 20 * 60));
+      const ambienteUrbano = limiteVia <= 60 || velocidadeAtualKmh <= 55;
+      const ehApenasEngarrafamento =
+        inc.tipo === 'engarrafamento' ||
+        /engarrafamento|tr[âa]nsito lento|fila/i.test(`${inc.titulo} ${inc.descricao}`);
+
+      const suprimirSomHoraPonta =
+        iaAtiva && emHoraPonta && ambienteUrbano && ehApenasEngarrafamento;
+
+      if (!suprimirSomHoraPonta) {
+        falarTexto(
+          `Alerta de trânsito a ${maisProximo.distanciaMetros} metros na ${inc.via}. ${inc.titulo}. ${inc.descricao}.`
+        );
+      }
     }
   }, [posicaoGpsAtual, alertasTransitoAtivos, tomtomKey, appEncerrada, rotaSelecionada, incidentesArea, modoConducaoLivre, falarTexto]);
 
@@ -819,17 +1037,60 @@ export default function App() {
     }
   };
 
+  const calibrarZeroInclinacao = useCallback(() => {
+    const novaTara = inclinacaoBrutaRef.current;
+    setTaraInclinacaoGraus(novaTara);
+    localStorage.setItem('motoatlas_tara_inclinacao', String(novaTara));
+    inclinacaoAtualRef.current = 0;
+    setInclinacaoMotaGraus(0);
+    setMaxInclinacaoSessao({ esq: 0, dir: 0 });
+  }, []);
+
   useEffect(() => {
     if (appEncerrada) return;
     let ultimoUpdateBussolaMs = 0;
 
     const handleOrientation = (event: DeviceOrientationEvent) => {
-      // Acima de 8 km/h prevalece o rumo GPS para estabilidade total com o motor ligado
-      if (velocidadeAtualRef.current >= 8) return;
-
       const now = performance.now();
       if (now - ultimoUpdateBussolaMs < 32) return; // ~30 Hz de leitura de sensor
       ultimoUpdateBussolaMs = now;
+
+      const screenAngle =
+        (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
+
+      // 1. Medição do ângulo de inclinação lateral (Lean Angle) a qualquer velocidade
+      if (typeof event.gamma === 'number' && typeof event.beta === 'number') {
+        let rollBruto = 0;
+        if (screenAngle === 90) {
+          rollBruto = -event.beta;
+        } else if (screenAngle === 270 || screenAngle === -90) {
+          rollBruto = event.beta;
+        } else {
+          rollBruto = event.gamma;
+        }
+
+        if (Number.isFinite(rollBruto)) {
+          inclinacaoBrutaRef.current = rollBruto;
+          const calibrado = Math.max(-65, Math.min(65, rollBruto - taraInclinacaoGraus));
+          const suavizado = inclinacaoAtualRef.current * 0.72 + calibrado * 0.28;
+          const arredondado = Math.round(suavizado);
+          inclinacaoAtualRef.current = suavizado;
+          setInclinacaoMotaGraus(arredondado);
+
+          if (arredondado < -2) {
+            setMaxInclinacaoSessao((prev) =>
+              Math.abs(arredondado) > prev.esq ? { ...prev, esq: Math.abs(arredondado) } : prev
+            );
+          } else if (arredondado > 2) {
+            setMaxInclinacaoSessao((prev) =>
+              arredondado > prev.dir ? { ...prev, dir: arredondado } : prev
+            );
+          }
+        }
+      }
+
+      // 2. Bússola inercial: acima de 8 km/h prevalece o rumo GPS para estabilidade total
+      if (velocidadeAtualRef.current >= 8) return;
 
       const evAny = event as any;
       let headingDeg: number | null = null;
@@ -841,9 +1102,6 @@ export default function App() {
       }
 
       if (headingDeg !== null && Number.isFinite(headingDeg)) {
-        // Compensar orientação do ecrã (Portrait vs Landscape no suporte da mota)
-        const screenAngle =
-          (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
         const ajustado = (headingDeg + screenAngle + 360) % 360;
         setHeadingGpsGraus(Math.round(ajustado));
       }
@@ -855,7 +1113,7 @@ export default function App() {
       window.removeEventListener('deviceorientationabsolute' as any, handleOrientation, true);
       window.removeEventListener('deviceorientation', handleOrientation, true);
     };
-  }, [appEncerrada]);
+  }, [appEncerrada, taraInclinacaoGraus]);
 
   // Monitorização contínua GPS + Heading + Altitude + Odómetro + Blackbox
   useEffect(() => {
@@ -912,6 +1170,7 @@ export default function App() {
             const deltaKm = deltaM / 1000;
             setKmDesdeAbastecimento((prev) => Number((prev + deltaKm).toFixed(2)));
             setKmDesdeLubrificacao((prev) => Number((prev + deltaKm).toFixed(2)));
+            setKmTotaisApp((prev) => Number((prev + deltaKm).toFixed(2)));
             if (modoConducaoLivre) {
               setKmSessaoLivre((prev) => Number((prev + deltaKm).toFixed(2)));
             }
@@ -932,13 +1191,14 @@ export default function App() {
             : 0;
         setVelocidadeAtualKmh(velKmh);
 
-        // Registar ponto na Blackbox se em navegação
+        // Registar ponto na Blackbox se em navegação (inclui velocidade e ângulo de inclinação)
         if (emNavegacao || modoConducaoLivre) {
           pontosGravacaoRef.current.push({
             lat: coords.lat,
             lng: coords.lng,
             alt: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : null,
             speedKmh: velKmh,
+            leanDeg: Math.round(inclinacaoAtualRef.current),
             timestampISO: new Date().toISOString(),
           });
         }
@@ -990,17 +1250,19 @@ export default function App() {
       pontosGravacaoRef.current,
       inicioGravacaoTsRef.current
     );
-    if (viagem && viagem.distanciaKm >= 0.2) {
+    if (viagem && viagem.distanciaKm > 1) {
       setViagensGravadas((prev) => [viagem, ...prev].slice(0, 20));
       const viaResumo = rotaSelecionada?.resumo || infoViaLivre?.nomeVia;
       const novoPerfil = registarViagemNosHabitos(viagem, viaResumo);
       setPerfilHabitos(novoPerfil);
       if (mostrarResumo) {
-        setResumoPosViagem({ viagem, encerrarDepois });
+        setNomeFavoritoChegada(destino?.nome || '');
+        setEditandoFavoritoChegada(false);
+        setResumoPosViagem({ viagem, encerrarDepois, destinoViagem: destino });
       }
     }
     pontosGravacaoRef.current = [];
-    return viagem && viagem.distanciaKm >= 0.2 ? viagem : null;
+    return viagem && viagem.distanciaKm > 1 ? viagem : null;
   };
 
   const handleMarcarRadarPessoal = () => {
@@ -1066,6 +1328,127 @@ export default function App() {
     await concluirEncerramentoApp();
   };
 
+  const ciclarOrientacaoFixa = () => {
+    setOrientacaoFixa((prev) => {
+      if (prev === 'auto') return 'landscape';
+      if (prev === 'landscape') return 'portrait';
+      return 'auto';
+    });
+  };
+
+  const [estadoBackupMsg, setEstadoBackupMsg] = useState<string>('');
+  const inputRestauroBackupRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportarCopiaSeguranca = () => {
+    try {
+      const dadosLocalStorage: Record<string, string> = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const chave = localStorage.key(i);
+        if (chave) {
+          const valor = localStorage.getItem(chave);
+          if (valor !== null) {
+            dadosLocalStorage[chave] = valor;
+          }
+        }
+      }
+
+      const pacoteBackup = {
+        app: 'MotoAtlas Solo',
+        versao: '2.5.1',
+        exportadoEm: new Date().toISOString(),
+        totalChaves: Object.keys(dadosLocalStorage).length,
+        dados: dadosLocalStorage,
+      };
+
+      const conteudoJson = JSON.stringify(pacoteBackup, null, 2);
+      const blob = new Blob([conteudoJson], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const dataStr = new Date().toISOString().slice(0, 10);
+      const nomeFicheiro = `motoatlas-solo-backup-${dataStr}.json`;
+
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = nomeFicheiro;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+      setEstadoBackupMsg(
+        `Cópia de segurança gerada (${Object.keys(dadosLocalStorage).length} registos guardados).`
+      );
+    } catch {
+      setEstadoBackupMsg('Não foi possível exportar a cópia de segurança neste navegador.');
+    }
+  };
+
+  const handleImportarCopiaSeguranca = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const mapaDados =
+          parsed && typeof parsed.dados === 'object' && parsed.dados !== null
+            ? parsed.dados
+            : parsed && typeof parsed === 'object'
+            ? parsed
+            : null;
+
+        if (!mapaDados || Object.keys(mapaDados).length === 0) {
+          setEstadoBackupMsg('Ficheiro inválido ou vazio. Seleciona um backup .json da MotoAtlas Solo.');
+          return;
+        }
+
+        const chavesValidadas = Object.entries(mapaDados).filter(
+          ([k, v]) => typeof k === 'string' && typeof v === 'string'
+        );
+
+        if (chavesValidadas.length === 0) {
+          setEstadoBackupMsg('O ficheiro não contém dados compatíveis com a MotoAtlas Solo.');
+          return;
+        }
+
+        localStorage.clear();
+        for (const [k, v] of chavesValidadas) {
+          localStorage.setItem(k, v as string);
+        }
+
+        setEstadoBackupMsg(
+          `Restauro concluído (${chavesValidadas.length} registos aplicados). A reiniciar a aplicação...`
+        );
+        window.setTimeout(() => {
+          window.location.reload();
+        }, 900);
+      } catch {
+        setEstadoBackupMsg('Erro ao ler o ficheiro JSON de cópia de segurança.');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleReiniciarAplicacaoTotal = async () => {
+    try {
+      // Limpar todas as chaves do localStorage e sessionStorage
+      localStorage.clear();
+      sessionStorage.clear();
+      document.documentElement.removeAttribute('data-forced-orientation');
+
+      // Limpar caches do Service Worker (mantendo os ficheiros PMTiles offline se existirem em IndexedDB, ou limpando caches HTTP)
+      if ('caches' in window) {
+        const cacheNames = await caches.keys();
+        await Promise.all(cacheNames.map((name) => caches.delete(name)));
+      }
+    } catch {
+      // Ignorar erros de storage bloqueado
+    } finally {
+      window.location.reload();
+    }
+  };
+
   const alternarModoMotaLandscape = async () => {
     try {
       if (!document.fullscreenElement) {
@@ -1111,7 +1494,69 @@ export default function App() {
 
   useEffect(() => {
     atualizarGPS(true);
+    inicializarProtocoloPMTiles(maplibregl).then((lista) => {
+      if (lista.length > 0) {
+        setRegioesOffline(lista);
+        setOfflineMapVersion((v) => v + 1);
+      }
+    });
   }, []);
+
+  const handleImportarPMTiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setProgressoDownloadPMTiles({ percentagem: null, texto: 'A preparar mapa regional offline...' });
+      const lista = await registarArquivoPMTilesRegiao(file, maplibregl, {
+        onProgresso: (msg) => setProgressoDownloadPMTiles({ percentagem: 100, texto: msg }),
+      });
+      setRegioesOffline(lista);
+      setOfflineMapVersion((v) => v + 1);
+    } catch {
+      alert(
+        'Não foi possível ler o ficheiro .pmtiles. Confirma que é um arquivo vetorial PMTiles válido (ex.: portugal.pmtiles ou andaluzia.pmtiles).'
+      );
+    } finally {
+      setProgressoDownloadPMTiles(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleIniciarDownloadRegiaoPMTiles = async (
+    url: string,
+    regiaoId?: string,
+    nomeRegiao?: string
+  ) => {
+    if (!url.trim()) {
+      alert('Cola primeiro o link HTTPS direto do ficheiro .pmtiles da região.');
+      return;
+    }
+    const controller = new AbortController();
+    abortDownloadPMTilesRef.current = controller;
+    try {
+      setProgressoDownloadPMTiles({ percentagem: 0, texto: 'A iniciar transferência...' });
+      const lista = await descarregarRegiaoPMTilesPorUrl(url, maplibregl, {
+        regiaoId,
+        nomeRegiao,
+        signal: controller.signal,
+        onProgresso: (percentagem, texto) =>
+          setProgressoDownloadPMTiles({ percentagem, texto }),
+      });
+      setRegioesOffline(lista);
+      setOfflineMapVersion((v) => v + 1);
+      setUrlDownloadDiretoPMTiles('');
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        alert(
+          err?.message ||
+            'Não foi possível descarregar o ficheiro .pmtiles. Verifica o link HTTPS e a ligação Wi-Fi.'
+        );
+      }
+    } finally {
+      abortDownloadPMTilesRef.current = null;
+      setProgressoDownloadPMTiles(null);
+    }
+  };
 
   const handleImportarFicheiroGPX = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1174,22 +1619,50 @@ export default function App() {
     if (e) e.preventDefault();
     if (!queryPesquisa.trim()) return;
     setAPesquisar(true);
-    const res = await pesquisarLocal(queryPesquisa);
+    const res = await pesquisarLocal(queryPesquisa, {
+      googleApiKey: geminiKey,
+      posicaoAtual: posicaoGpsAtual,
+    });
     setSugestoesPesquisa(res);
     setAPesquisar(false);
   };
+
+  useEffect(() => {
+    if (ecraAtivo !== 'pesquisa_ab') return;
+    const termo = queryPesquisa.trim();
+    if (termo.length < 3) return;
+    let cancelado = false;
+    const timer = setTimeout(async () => {
+      setAPesquisar(true);
+      const res = await pesquisarLocal(termo, {
+        googleApiKey: geminiKey,
+        posicaoAtual: posicaoGpsAtual,
+      });
+      if (!cancelado) {
+        setSugestoesPesquisa(res);
+        setAPesquisar(false);
+      }
+    }, 400);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [queryPesquisa, ecraAtivo, geminiKey, posicaoGpsAtual]);
 
   const handleAdicionarLocalPredefinido = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!novoLocalQuery.trim()) return;
     setAdicionandoLocal(true);
-    const res = await pesquisarLocal(novoLocalQuery);
+    const res = await pesquisarLocal(novoLocalQuery, {
+      googleApiKey: geminiKey,
+      posicaoAtual: posicaoGpsAtual,
+    });
     setAdicionandoLocal(false);
     if (res.length > 0) {
       setLocaisSalvos((prev) => [res[0], ...prev]);
       setNovoLocalQuery('');
     } else {
-      alert('Local não encontrado. Tenta incluir a localidade (ex: Sintra, Lisboa).');
+      alert('Local ou ponto de interesse não encontrado. Tenta incluir a localidade (ex: Sintra, Córdoba).');
     }
   };
 
@@ -1207,7 +1680,9 @@ export default function App() {
     setIndicePassoAtivo(0);
     setDistanciaAteManobraMetros(null);
     setModoMinimalistaPreto(false);
-    setSeguirMotoNoMapa(true);
+    setEmNavegacao(false);
+    setSeguirMotoNoMapa(false);
+    setModalSalvarAtalhoDestino(false);
     setDestino(dest);
     setMarcarNoMapaAtivo(false);
     setSoMapaExpandido(false);
@@ -1257,21 +1732,62 @@ export default function App() {
     };
   }, [origemRota, destino, paragemIntermedia, geminiKey, tomtomKey, toleranciaDesvioMin, iaAtiva, modoTrilhoGpxAtivo]);
 
-  // Gestos de deslize horizontal (Swipe para luvas entre Cockpit, Só Mapa e Ecrã Preto)
+  // Gestos de deslize horizontal (Swipe para luvas entre Cockpit e Ecrã Preto)
+  // Ignora totalmente qualquer toque iniciado no mapa (1 ou 2 dedos) para nunca interferir
+  // com o movimento panorâmico ou pinch-zoom do mapa!
   const handleTouchStart = (e: React.TouchEvent) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest?.('.maplibregl-map, main')) {
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      touchMultiFingerRef.current = true;
+      return;
+    }
+    if (e.touches.length !== 1) {
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      touchMultiFingerRef.current = true;
+      return;
+    }
+    touchMultiFingerRef.current = false;
     touchStartXRef.current = e.touches[0].clientX;
+    touchStartYRef.current = e.touches[0].clientY;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length > 1) {
+      touchMultiFingerRef.current = true;
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+    }
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartXRef.current === null || (!emNavegacao && !modoConducaoLivre)) return;
-    const diffX = e.changedTouches[0].clientX - touchStartXRef.current;
-    touchStartXRef.current = null;
+    if (
+      touchMultiFingerRef.current ||
+      touchStartXRef.current === null ||
+      touchStartYRef.current === null ||
+      (!emNavegacao && !modoConducaoLivre)
+    ) {
+      if (e.touches.length === 0) {
+        touchMultiFingerRef.current = false;
+        touchStartXRef.current = null;
+        touchStartYRef.current = null;
+      }
+      return;
+    }
 
-    if (Math.abs(diffX) < 110) return;
-    if (diffX < -110) {
-      // Deslizar para a esquerda -> Modo Minimalista Preto OLED
+    const diffX = e.changedTouches[0].clientX - touchStartXRef.current;
+    const diffY = e.changedTouches[0].clientY - touchStartYRef.current;
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
+
+    // Exige deslize claramente horizontal (>130px e quase 2x maior que o movimento vertical)
+    if (Math.abs(diffX) < 130 || Math.abs(diffX) < Math.abs(diffY) * 1.8) return;
+    if (diffX < -130) {
+      // Deslizar para a esquerda no painel Cockpit -> Modo Minimalista Preto OLED
       setModoMinimalistaPreto(true);
-    } else if (diffX > 110) {
+    } else if (diffX > 130) {
       // Deslizar para a direita -> Volta ao Cockpit + Mapa
       setModoMinimalistaPreto(false);
       setSoMapaExpandido(false);
@@ -1385,13 +1901,21 @@ export default function App() {
   // MODAL DE RESUMO PÓS-VIAGEM (DISTÂNCIA, TEMPO, VELOCIDADE, ALTITUDE & GPX)
   // ============================================================================
   if (resumoPosViagem) {
-    const { viagem, encerrarDepois } = resumoPosViagem;
+    const { viagem, encerrarDepois, destinoViagem } = resumoPosViagem;
     const horas = Math.floor(viagem.duracaoMin / 60);
     const mins = viagem.duracaoMin % 60;
     const duracaoFormatada = horas > 0 ? `${horas}h ${mins}m` : `${mins} min`;
+    const destinoJaFavorito = destinoViagem
+      ? locaisSalvos.some(
+          (l) =>
+            Math.abs(l.lat - destinoViagem.lat) < 0.0008 &&
+            Math.abs(l.lng - destinoViagem.lng) < 0.0008
+        )
+      : false;
 
     const fecharResumo = async () => {
       setResumoPosViagem(null);
+      setEditandoFavoritoChegada(false);
       if (encerrarDepois) {
         await concluirEncerramentoApp();
       }
@@ -1404,16 +1928,16 @@ export default function App() {
     };
 
     return (
-      <div className="fixed inset-0 z-[6000] bg-slate-950/95 backdrop-blur-md text-white p-4 sm:p-6 flex items-center justify-center overflow-y-auto select-none">
-        <div className="w-full max-w-lg bg-slate-900 border-2 border-emerald-400/70 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+      <div className="fixed inset-0 z-[6000] bg-slate-950/95 backdrop-blur-md text-white p-3 sm:p-5 landscape:p-2.5 flex items-center justify-center overflow-y-auto select-none">
+        <div className="w-full max-w-lg landscape:max-w-3xl bg-slate-900 border-2 border-emerald-400/70 rounded-3xl landscape:rounded-2xl p-4 sm:p-6 landscape:p-3 shadow-2xl space-y-4 landscape:space-y-2">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
               <div className="min-w-0">
-                <div className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-emerald-400">
                   Resumo Pós-Viagem Concluída
                 </div>
-                <h2 className="text-base sm:text-lg font-black text-white truncate">
+                <h2 className="text-sm sm:text-lg landscape:text-sm font-black text-white truncate">
                   {viagem.nome}
                 </h2>
               </div>
@@ -1421,71 +1945,160 @@ export default function App() {
             <button
               type="button"
               onClick={fecharResumo}
-              className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center text-slate-300 shrink-0"
+              className="w-9 h-9 landscape:w-8 landscape:h-8 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center text-slate-300 shrink-0"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                Distância Percorrida
+          <div className="grid grid-cols-2 landscape:grid-cols-4 gap-2.5 landscape:gap-2">
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl landscape:rounded-xl p-3 landscape:p-2 text-center">
+              <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Distância
               </div>
-              <div className="text-3xl sm:text-4xl font-black text-emerald-400 mt-1">
-                {viagem.distanciaKm} <span className="text-sm font-bold text-slate-400">km</span>
+              <div className="text-2xl sm:text-3xl landscape:text-xl font-black text-emerald-400 mt-0.5">
+                {viagem.distanciaKm} <span className="text-xs font-bold text-slate-400">km</span>
               </div>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                Duração Total
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl landscape:rounded-xl p-3 landscape:p-2 text-center">
+              <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Duração
               </div>
-              <div className="text-3xl sm:text-4xl font-black text-sky-400 mt-1">
+              <div className="text-2xl sm:text-3xl landscape:text-xl font-black text-sky-400 mt-0.5">
                 {duracaoFormatada}
               </div>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                Velocidade Média / Máx
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl landscape:rounded-xl p-3 landscape:p-2 text-center">
+              <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Média / Máx
               </div>
-              <div className="text-xl sm:text-2xl font-black text-white mt-1">
-                {viagem.velocidadeMediaKmh} <span className="text-xs text-slate-400">km/h</span>
-                <span className="text-slate-600 mx-1.5">/</span>
+              <div className="text-lg sm:text-2xl landscape:text-lg font-black text-white mt-0.5">
+                {viagem.velocidadeMediaKmh} <span className="text-[11px] text-slate-400">km/h</span>
+                <span className="text-slate-600 mx-1">/</span>
                 <span className="text-amber-400">{viagem.velocidadeMaxKmh}</span>
               </div>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                Altitude Máxima
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl landscape:rounded-xl p-3 landscape:p-2 text-center">
+              <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Altitude Máx
               </div>
-              <div className="text-2xl sm:text-3xl font-black text-purple-300 mt-1">
+              <div className="text-xl sm:text-2xl landscape:text-lg font-black text-purple-300 mt-0.5">
                 {viagem.altitudeMaxM !== null ? `${viagem.altitudeMaxM} m` : '--'}
               </div>
             </div>
           </div>
 
-          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-xs text-slate-300">
-            <span>Pontos GPS gravados: <strong className="text-white">{viagem.pontos.length}</strong></span>
-            <span>Guardado no Diário de Bordo</span>
+          <div className={`grid grid-cols-1 ${destinoViagem ? 'landscape:grid-cols-2' : ''} gap-2`}>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl landscape:rounded-xl px-3 py-2 landscape:py-1.5 flex items-center justify-between gap-2 text-xs landscape:text-[11px] text-slate-300">
+              <span>
+                GPS: <strong className="text-white">{viagem.pontos.length}</strong>
+                {((viagem.inclinacaoMaxEsqGraus || 0) > 0 || (viagem.inclinacaoMaxDirGraus || 0) > 0) && (
+                  <span className="ml-2 text-amber-300 font-extrabold">
+                    • Incl. {viagem.inclinacaoMaxEsqGraus || 0}°E/{viagem.inclinacaoMaxDirGraus || 0}°D
+                  </span>
+                )}
+              </span>
+              <span className="text-emerald-400 font-bold shrink-0">✓ Diário</span>
+            </div>
+
+            {destinoViagem && (
+              <div className="bg-amber-950/35 border border-amber-500/45 rounded-2xl landscape:rounded-xl px-3 py-2 landscape:py-1.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[9px] font-black uppercase tracking-wider text-amber-300">
+                      Destino Alcançado
+                    </div>
+                    <div className="text-xs landscape:text-[11px] font-bold text-white truncate">{destinoViagem.nome}</div>
+                  </div>
+                  {destinoJaFavorito ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLocaisSalvos((prev) =>
+                          prev.filter(
+                            (l) =>
+                              !(
+                                Math.abs(l.lat - destinoViagem.lat) < 0.0008 &&
+                                Math.abs(l.lng - destinoViagem.lng) < 0.0008
+                              )
+                          )
+                        )
+                      }
+                      className="h-8 px-2.5 rounded-xl bg-amber-500/25 border border-amber-400 text-amber-300 font-extrabold text-[11px] flex items-center gap-1 shrink-0"
+                    >
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                      <span>Favorito</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNomeFavoritoChegada(destinoViagem.nome);
+                        setEditandoFavoritoChegada((v) => !v);
+                      }}
+                      className="h-8 px-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center gap-1 shrink-0 shadow"
+                    >
+                      <Star className="w-3.5 h-3.5" />
+                      <span>Guardar Favorito</span>
+                    </button>
+                  )}
+                </div>
+
+                {editandoFavoritoChegada && !destinoJaFavorito && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const nomeFinal = nomeFavoritoChegada.trim() || destinoViagem.nome;
+                      setLocaisSalvos((prev) => [
+                        {
+                          ...destinoViagem,
+                          nome: nomeFinal,
+                          subtitulo:
+                            destinoViagem.subtitulo ||
+                            `${destinoViagem.lat.toFixed(4)}, ${destinoViagem.lng.toFixed(4)}`,
+                        },
+                        ...prev,
+                      ]);
+                      setEditandoFavoritoChegada(false);
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={nomeFavoritoChegada}
+                      onChange={(e) => setNomeFavoritoChegada(e.target.value)}
+                      placeholder="Nome do favorito (ex: Casa, Hotel...)"
+                      className="flex-1 min-w-0 !min-h-[32px] !py-1 !px-2 !text-xs rounded-lg"
+                    />
+                    <button
+                      type="submit"
+                      className="h-8 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] shrink-0"
+                    >
+                      OK
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 landscape:gap-2">
             <button
               type="button"
               onClick={exportarELimparResumo}
-              className="h-12 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-transform"
+              className="h-11 landscape:h-9 px-3 rounded-2xl landscape:rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm landscape:text-xs flex items-center justify-center gap-1.5 shadow-lg active:scale-95 transition-transform"
             >
-              <Download className="w-4 h-4" />
-              <span>Exportar .GPX Agora</span>
+              <Download className="w-4 h-4 landscape:w-3.5 landscape:h-3.5" />
+              <span>Exportar .GPX</span>
             </button>
 
             <button
               type="button"
               onClick={fecharResumo}
-              className="h-12 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 active:scale-95 transition-transform"
+              className="h-11 landscape:h-9 px-3 rounded-2xl landscape:rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs sm:text-sm landscape:text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
             >
               <span>{encerrarDepois ? 'Concluir & Encerrar' : 'Continuar'}</span>
             </button>
@@ -1528,13 +2141,13 @@ export default function App() {
     const alertaReserva = autonomiaRestanteKm <= 45;
 
     return (
-      <div className="min-h-screen w-full max-w-full bg-slate-950 text-white p-3 sm:p-4 flex flex-col justify-between overflow-x-hidden overflow-y-auto">
-        <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+      <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-4 landscape:py-2 landscape:px-3 pb-10 landscape:pb-3 flex flex-col gap-3 landscape:gap-2">
+        <header className="flex flex-wrap items-center justify-between gap-2 pb-2.5 landscape:pb-1.5 border-b border-slate-800/90">
           <div className="flex items-center gap-2.5 min-w-0">
             <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
+                <h1 className="text-base sm:text-xl landscape:text-base font-extrabold tracking-tight text-white truncate">
                   MotoAtlas{' '}
                   <span style={{ color: marcaAtivaObj.corPrimaria }}>
                     {marcaMotaId === 'motoatlas' ? 'Premium' : marcaAtivaObj.nome}
@@ -1544,7 +2157,7 @@ export default function App() {
                   ● GPS {precisaoGpsMetros ? `±${precisaoGpsMetros}m` : 'Ativo'}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 hidden sm:block">
+              <p className="text-xs text-slate-400 hidden sm:block landscape:hidden">
                 Curvy Roads • Radares PT/ES • Heading-Up • Telemetria GPX • Offline SW
               </p>
             </div>
@@ -1552,17 +2165,37 @@ export default function App() {
 
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
-              onClick={alternarModoMotaLandscape}
-              className="h-11 px-2.5 sm:px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-xs flex items-center gap-1"
-              title="Travar em Ecrã Inteiro Horizontal"
+              onClick={ciclarOrientacaoFixa}
+              className={`h-10 landscape:h-9 px-2.5 sm:px-3.5 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 transition-colors ${
+                orientacaoFixa === 'auto'
+                  ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-300'
+                  : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400 text-sky-300'
+              }`}
+              title="Fixar rotação do ecrã (Auto → Horizontal → Vertical) e memorizar preferência"
             >
-              {ecraInteiro ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              <span className="hidden xs:inline">{ecraInteiro ? 'Sair' : 'Ecrã Mota'}</span>
+              {orientacaoFixa === 'auto' ? (
+                <Unlock className="w-3.5 h-3.5" />
+              ) : (
+                <Lock className="w-3.5 h-3.5" />
+              )}
+              <Smartphone
+                className={`w-3.5 h-3.5 transition-transform ${
+                  orientacaoFixa === 'landscape' ? 'rotate-90' : ''
+                }`}
+              />
+              <span>
+                {orientacaoFixa === 'auto'
+                  ? 'Auto'
+                  : orientacaoFixa === 'landscape'
+                  ? 'Horiz.'
+                  : 'Vert.'}
+              </span>
             </button>
 
             <button
               onClick={() => setEcraAtivo('definicoes')}
-              className="h-11 px-2.5 sm:px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm flex items-center gap-1.5"
+              className="h-10 landscape:h-9 px-2.5 sm:px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm flex items-center gap-1.5"
+              title="Configuração da Mota e Mapas Offline"
             >
               <Settings className="w-4 h-4 text-amber-400" />
               <span className="hidden sm:inline">Config & Mota</span>
@@ -1570,7 +2203,7 @@ export default function App() {
 
             <button
               onClick={handleEncerrarApp}
-              className="h-11 px-3 sm:px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-1 shadow-lg active:scale-95 transition-transform"
+              className="h-10 landscape:h-9 px-3 sm:px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-1 shadow-lg active:scale-95 transition-transform"
             >
               <Power className="w-4 h-4" />
               <span>Encerrar</span>
@@ -1578,193 +2211,223 @@ export default function App() {
           </div>
         </header>
 
-        <main className="grid grid-cols-1 md:grid-cols-12 gap-3.5 my-auto py-2">
-          <div className="md:col-span-7 space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="bg-gradient-to-br from-sky-700 to-blue-700 rounded-2xl p-3.5 shadow-xl border border-sky-400/40 flex flex-col justify-between gap-2.5">
-                <div>
-                  <div className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
-                    <Navigation className="w-5 h-5 text-amber-300 shrink-0" />
-                    <span>Ir de Ponto A → B</span>
-                  </div>
-                  <div className="text-xs text-sky-100 font-medium mt-0.5">
-                    Curvas, Radares PT/ES, ANSR & IA
-                  </div>
-                </div>
-
+        {/* Layout Inteligente: 1 Coluna em Vertical (Portrait) e 2 Colunas Equilibradas em Horizontal (Landscape) */}
+        <main className="grid grid-cols-1 landscape:grid-cols-12 md:grid-cols-12 gap-3 landscape:gap-2.5 items-start">
+          {/* COLUNA ESQUERDA (Navegação Principal, Atalhos Rápidos e Telemetria da Mota) */}
+          <div className="landscape:col-span-7 md:col-span-7 space-y-3 landscape:space-y-2">
+            {/* Barra Principal Estilo Navegador Automóvel: Pesquisa "Para onde vamos?" + Botão Compacto "Ride Free" */}
+            <section className="bg-slate-900/95 border border-slate-800 rounded-3xl p-3 sm:p-3.5 landscape:p-2.5 shadow-2xl space-y-2.5 landscape:space-y-2">
+              <div className="flex items-stretch gap-2">
+                {/* Caixa de Pesquisa Limpa estilo Waze */}
                 <button
+                  type="button"
                   onClick={() => {
                     setModoConducaoLivre(false);
                     setSugestoesPesquisa([]);
                     setQueryPesquisa('');
                     setEcraAtivo('pesquisa_ab');
                   }}
-                  className="w-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-sm px-4 py-3 rounded-xl shadow-lg min-h-[48px] active:scale-95 transition-transform"
+                  className="flex-1 min-w-0 h-14 landscape:h-12 px-3.5 landscape:px-3 rounded-2xl bg-slate-800/95 hover:bg-slate-800 border border-slate-700 hover:border-sky-400/70 flex items-center gap-3 landscape:gap-2.5 text-left shadow-inner transition-all active:scale-[0.99]"
                 >
-                  Traçar Rota
+                  <div className="w-9 h-9 landscape:w-8 landscape:h-8 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+                    <Search className="w-4 h-4 text-sky-300" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm sm:text-base landscape:text-sm font-extrabold text-white truncate">
+                      Para onde vamos?
+                    </div>
+                    <div className="text-[11px] landscape:text-[10px] font-medium text-slate-400 truncate">
+                      Pesquisar destino, serra ou marcar no mapa
+                    </div>
+                  </div>
                 </button>
-              </div>
 
-              <div className="bg-gradient-to-br from-amber-600/90 to-orange-700/90 rounded-2xl p-3.5 shadow-xl border border-amber-400/50 flex flex-col justify-between gap-2.5">
-                <div>
-                  <div className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
-                    <Bike className="w-5 h-5 text-slate-950 shrink-0" />
-                    <span>Condução Livre</span>
-                  </div>
-                  <div className="text-xs text-amber-100 font-medium mt-0.5">
-                    Sem destino • Mapa, Limites, Radares & Altitude
-                  </div>
-                </div>
-
+                {/* Botão Compacto "Ride Free" com Ilustração de Mota */}
                 <button
+                  type="button"
                   onClick={iniciarConducaoLivre}
-                  className="w-full bg-slate-950 hover:bg-slate-900 text-amber-300 border border-amber-300/60 font-extrabold text-sm px-4 py-3 rounded-xl shadow-lg min-h-[48px] active:scale-95 transition-transform"
+                  title="Condução Livre sem destino (Ride Free)"
+                  className="h-14 landscape:h-12 px-3.5 sm:px-4 landscape:px-3 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black flex items-center gap-2.5 landscape:gap-2 shadow-lg border border-amber-300/70 shrink-0 active:scale-95 transition-transform"
                 >
-                  Abrir Cockpit Livre
-                </button>
-              </div>
-            </div>
-
-            {/* Painel Rápido de Autonomia e Manutenção da Mota */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div
-                className={`rounded-2xl p-3 border flex items-center justify-between gap-2 ${
-                  alertaReserva
-                    ? 'bg-rose-950/70 border-rose-500'
-                    : 'bg-slate-900/90 border-slate-800'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
-                    <Fuel className="w-3.5 h-3.5" />
-                    <span>Autonomia</span>
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-white">
-                    ~{autonomiaRestanteKm} km
-                  </div>
-                </div>
-                <button
-                  onClick={() => setKmDesdeAbastecimento(0)}
-                  className="bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-[11px] px-2.5 py-2 rounded-xl shrink-0"
-                >
-                  Atestar
-                </button>
-              </div>
-
-              <div
-                className={`rounded-2xl p-3 border flex items-center justify-between gap-2 ${
-                  alertaCorrente
-                    ? 'bg-amber-950/70 border-amber-500'
-                    : 'bg-slate-900/90 border-slate-800'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] font-extrabold uppercase text-sky-400 flex items-center gap-1">
-                    <Wrench className="w-3.5 h-3.5" />
-                    <span>Corrente</span>
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-white">
-                    {Math.round(kmDesdeLubrificacao)} / 600 km
-                  </div>
-                </div>
-                <button
-                  onClick={() => setKmDesdeLubrificacao(0)}
-                  className="bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-sky-300 font-extrabold text-[11px] px-2.5 py-2 rounded-xl shrink-0"
-                >
-                  Lubrifiquei
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2.5">
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
-                ★ Locais Favoritos
-              </div>
-              <form onSubmit={handleAdicionarLocalPredefinido} className="flex items-center gap-2 w-full">
-                <input
-                  type="text"
-                  value={novoLocalQuery}
-                  onChange={(e) => setNovoLocalQuery(e.target.value)}
-                  placeholder="Adicionar morada rápida..."
-                  className="flex-1 min-w-0 rounded-xl px-3 py-2 text-base"
-                />
-                <button
-                  type="submit"
-                  disabled={adicionandoLocal}
-                  aria-label="Adicionar local"
-                  title="Adicionar local"
-                  className="w-12 h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center justify-center shrink-0 shadow-md active:scale-95 transition-transform"
-                >
-                  {adicionandoLocal ? (
-                    <span className="text-xs font-black">...</span>
-                  ) : (
-                    <Plus className="w-6 h-6 stroke-[3]" />
-                  )}
-                </button>
-              </form>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {locaisSalvos.map((local, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between bg-slate-800 hover:bg-slate-700/90 border border-slate-700 rounded-xl overflow-hidden"
+                  <svg
+                    viewBox="0 0 64 40"
+                    className="w-8 h-6 landscape:w-7 landscape:h-5 shrink-0 text-slate-950"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
                   >
-                    <button
-                      onClick={() => iniciarTrajetoParaDestino(local)}
-                      className="flex-1 text-left px-3 py-2.5 min-h-[52px] min-w-0"
-                    >
-                      <div className="text-sm font-extrabold text-white truncate flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
-                        <span className="truncate">{local.nome}</span>
-                      </div>
-                      {local.subtitulo && (
-                        <div className="text-xs text-slate-300 truncate pl-5">
-                          {local.subtitulo}
-                        </div>
-                      )}
-                    </button>
-                    <button
-                      onClick={() =>
-                        setLocaisSalvos((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      aria-label="Remover local"
-                      className="px-3 py-4 text-slate-400 hover:text-rose-400 hover:bg-slate-900/50 border-l border-slate-700 shrink-0"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    <circle cx="13" cy="29" r="7.5" />
+                    <circle cx="51" cy="29" r="7.5" />
+                    <path d="M13 29l11-12h13l6 12" />
+                    <path d="M24 17l-4-6h-6" />
+                    <path d="M37 17l5-8h6" />
+                    <path d="M26 24h11" />
+                  </svg>
+                  <div className="text-left leading-none">
+                    <div className="text-xs sm:text-sm landscape:text-xs font-black tracking-tight uppercase">
+                      Ride Free
+                    </div>
+                    <div className="text-[9px] font-extrabold opacity-80 mt-0.5 hidden sm:block landscape:hidden">
+                      Sem destino
+                    </div>
                   </div>
-                ))}
+                </button>
+              </div>
+
+              {/* Faixa Horizontal de Atalhos Rápidos (Casa, Trabalho, Favoritos) */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-0.5">
+                {locaisSalvos.map((local, idx) => {
+                  const nomeLower = local.nome.toLowerCase();
+                  const isCasa = nomeLower.includes('casa') || nomeLower.includes('parque') || nomeLower.includes('rinchoa');
+                  const isTrabalho = nomeLower.includes('trabalho') || nomeLower.includes('carmo') || nomeLower.includes('comando');
+                  return (
+                    <div
+                      key={idx}
+                      className="flex items-center bg-slate-800/90 hover:bg-slate-800 border border-slate-700/90 rounded-2xl shrink-0 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => iniciarTrajetoParaDestino(local)}
+                        className="px-3 py-2 landscape:py-1.5 flex items-center gap-2 text-left min-w-0 max-w-[185px]"
+                      >
+                        <div
+                          className={`w-7 h-7 landscape:w-6 landscape:h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                            isCasa
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : isTrabalho
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-sky-500/20 text-sky-300'
+                          }`}
+                        >
+                          {isCasa ? (
+                            <Home className="w-3.5 h-3.5" />
+                          ) : isTrabalho ? (
+                            <Briefcase className="w-3.5 h-3.5" />
+                          ) : (
+                            <MapPin className="w-3.5 h-3.5" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-white truncate">
+                            {local.nome}
+                          </div>
+                          {local.subtitulo && (
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {local.subtitulo}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLocaisSalvos((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="Remover atalho"
+                        title="Remover atalho"
+                        className="px-2 py-3 landscape:py-2 text-slate-500 hover:text-rose-400 border-l border-slate-700/70"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {locaisSalvos.length === 0 && (
+                  <span className="text-[11px] font-semibold text-slate-400 py-1.5">
+                    Escolhe um destino e toca em ★ Guardar para o fixar aqui.
+                  </span>
+                )}
+              </div>
+            </section>
+
+            {/* Painel Rápido de Autonomia e Manutenção da Mota (2 colunas lado a lado) */}
+            <div className="space-y-2.5 landscape:space-y-2">
+              <div className="grid grid-cols-2 gap-2.5 landscape:gap-2">
+                <div
+                  className={`rounded-2xl p-3 landscape:p-2.5 border flex items-center justify-between gap-2 ${
+                    alertaReserva
+                      ? 'bg-rose-950/70 border-rose-500'
+                      : 'bg-slate-900/90 border-slate-800'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase text-amber-400 flex items-center gap-1">
+                      <Fuel className="w-3.5 h-3.5" />
+                      <span>Autonomia</span>
+                    </div>
+                    <div className="text-base sm:text-lg landscape:text-base font-black text-white">
+                      ~{autonomiaRestanteKm} km
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setKmDesdeAbastecimento(0)}
+                    className="bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-300 font-extrabold text-[11px] px-2.5 py-2 landscape:py-1.5 rounded-xl shrink-0"
+                  >
+                    Atestar
+                  </button>
+                </div>
+
+                <div
+                  className={`rounded-2xl p-3 landscape:p-2.5 border flex items-center justify-between gap-2 ${
+                    alertaCorrente
+                      ? 'bg-amber-950/70 border-amber-500'
+                      : 'bg-slate-900/90 border-slate-800'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase text-sky-400 flex items-center gap-1">
+                      <Wrench className="w-3.5 h-3.5" />
+                      <span>Corrente</span>
+                    </div>
+                    <div className="text-base sm:text-lg landscape:text-base font-black text-white">
+                      {Math.round(kmDesdeLubrificacao)} / 600 km
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setKmDesdeLubrificacao(0)}
+                    className="bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-sky-300 font-extrabold text-[11px] px-2.5 py-2 landscape:py-1.5 rounded-xl shrink-0"
+                  >
+                    Lubrifiquei
+                  </button>
+                </div>
+              </div>
+
+              {/* Janela Compacta de Odómetro Total por baixo da Autonomia e Corrente */}
+              <div className="rounded-2xl px-3.5 py-2.5 landscape:py-2 border bg-slate-900/90 border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                    <Route className="w-3.5 h-3.5 text-emerald-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                      Odómetro Total de Viagens
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      Distância acumulada registada pela MotoAtlas
+                    </div>
+                  </div>
+                </div>
+                <div className="text-base sm:text-lg landscape:text-base font-black text-white shrink-0">
+                  {kmTotaisApp >= 100
+                    ? `${Math.round(kmTotaisApp)} km`
+                    : `${kmTotaisApp.toFixed(1)} km`}
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="md:col-span-5 space-y-3.5">
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-sm font-extrabold text-slate-200">
-                  Excesso Radar:
-                </label>
-                <select
-                  value={excessoVelocidade}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setExcessoVelocidade(val);
-                    localStorage.setItem('excesso_velocidade_kmh', String(val));
-                  }}
-                  className="rounded-xl px-3 py-2 text-base font-extrabold min-w-[120px]"
-                >
-                  <option value={0}>0 km/h</option>
-                  <option value={5}>+5 km/h</option>
-                  <option value={10}>+10 km/h</option>
-                  <option value={15}>+15 km/h</option>
-                  <option value={20}>+20 km/h</option>
-                </select>
-              </div>
-
+          {/* COLUNA DIREITA (Alertas Rápidos, Trilhos GPX/KMZ e Diário de Bordo) */}
+          <div className="landscape:col-span-5 md:col-span-5 space-y-3 landscape:space-y-2">
+            {/* Controlos Rápidos de Condução */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 landscape:p-2.5">
               <div className="grid grid-cols-4 gap-1.5">
                 <button
                   onClick={() => setIaAtiva(!iaAtiva)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                  className={`min-h-[48px] landscape:min-h-[42px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     iaAtiva
                       ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -1776,7 +2439,7 @@ export default function App() {
 
                 <button
                   onClick={() => setAlertasRadaresAtivos(!alertasRadaresAtivos)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                  className={`min-h-[48px] landscape:min-h-[42px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     alertasRadaresAtivos
                       ? 'bg-amber-500/20 border-amber-500 text-amber-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -1788,7 +2451,7 @@ export default function App() {
 
                 <button
                   onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                  className={`min-h-[48px] landscape:min-h-[42px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     alertasPontosNegrosAtivos
                       ? 'bg-rose-500/20 border-rose-500 text-rose-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -1800,7 +2463,7 @@ export default function App() {
 
                 <button
                   onClick={() => setVozAtiva(!vozAtiva)}
-                  className={`min-h-[50px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                  className={`min-h-[48px] landscape:min-h-[42px] rounded-xl font-extrabold text-[11px] flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
                     vozAtiva
                       ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                       : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -1813,13 +2476,13 @@ export default function App() {
             </div>
 
             {/* Rotas GPX Importadas */}
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 landscape:p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase text-slate-200 flex items-center gap-1.5">
                   <Compass className="w-4 h-4 text-sky-400" />
                   <span>Trilhos GPX / KMZ ({rotasGpxSalvas.length})</span>
                 </span>
-                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs px-3 py-2 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[42px] active:scale-95 transition-transform">
+                <label className="bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs px-3 py-2 landscape:py-1.5 rounded-xl cursor-pointer flex items-center gap-1.5 min-h-[40px] landscape:min-h-[34px] active:scale-95 transition-transform">
                   <Upload className="w-3.5 h-3.5" />
                   <span>Importar GPX / KMZ</span>
                   <input
@@ -1832,7 +2495,7 @@ export default function App() {
               </div>
 
               {rotasGpxSalvas.length > 0 && (
-                <div className="space-y-1.5 max-h-28 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-28 landscape:max-h-20 overflow-y-auto pr-1">
                   {rotasGpxSalvas.map((gpx) => (
                     <div
                       key={gpx.id}
@@ -1840,7 +2503,7 @@ export default function App() {
                     >
                       <button
                         onClick={() => abrirRotaGPX(gpx)}
-                        className="flex-1 text-left px-3 py-2 min-w-0"
+                        className="flex-1 text-left px-3 py-2 landscape:py-1.5 min-w-0"
                       >
                         <div className="text-xs font-extrabold text-sky-300 truncate">
                           {gpx.nome}
@@ -1853,7 +2516,7 @@ export default function App() {
                         onClick={() =>
                           setRotasGpxSalvas((prev) => prev.filter((item) => item.id !== gpx.id))
                         }
-                        className="px-2.5 py-2.5 text-slate-400 hover:text-rose-400 border-l border-slate-700"
+                        className="px-2.5 py-2.5 landscape:py-2 text-slate-400 hover:text-rose-400 border-l border-slate-700"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1864,7 +2527,7 @@ export default function App() {
             </div>
 
             {/* Diário de Bordo / Telemetria Gravada (Exportar GPX) */}
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 space-y-2">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 landscape:p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold uppercase text-emerald-400 flex items-center gap-1.5">
                   <Gauge className="w-4 h-4" />
@@ -1874,11 +2537,11 @@ export default function App() {
               </div>
 
               {viagensGravadas.length > 0 ? (
-                <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-32 landscape:max-h-20 overflow-y-auto pr-1">
                   {viagensGravadas.map((v) => (
                     <div
                       key={v.id}
-                      className="flex items-center justify-between bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-2 gap-2"
+                      className="flex items-center justify-between bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-2 landscape:py-1.5 gap-2"
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-extrabold text-white truncate">{v.nome}</div>
@@ -1902,7 +2565,7 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] landscape:text-[10px] text-slate-400 leading-snug">
                   Os teus passeios são gravados com data/hora de início e fim. Após exportares o <strong className="text-emerald-300">.GPX</strong>, o registo é removido automaticamente para manter a app leve.
                 </p>
               )}
@@ -1947,7 +2610,7 @@ export default function App() {
               autoFocus
               value={queryPesquisa}
               onChange={(e) => setQueryPesquisa(e.target.value)}
-              placeholder="Escreve a morada, serra, Córdoba, Zafra..."
+              placeholder="Morada, restaurante, miradouro, hotel, serra..."
               className="w-full h-14 rounded-2xl pl-4 pr-10 text-base sm:text-lg font-bold"
             />
             {queryPesquisa && (
@@ -1976,8 +2639,13 @@ export default function App() {
 
         {sugestoesPesquisa.length > 0 ? (
           <div className="space-y-2">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Resultados encontrados (toca para calcular rota):
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              <span>Resultados encontrados (toca para calcular rota):</span>
+              {sugestoesPesquisa.some((s) => s.fonte === 'google') && (
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/50 text-sky-300">
+                  Google POI
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {sugestoesPesquisa.map((item, idx) => (
@@ -1986,9 +2654,20 @@ export default function App() {
                   onClick={() => iniciarTrajetoParaDestino(item)}
                   className="text-left bg-slate-900 hover:bg-slate-800 border-2 border-slate-700 hover:border-amber-500 rounded-2xl p-4 transition-all min-h-[64px]"
                 >
-                  <div className="text-base font-extrabold text-white flex items-center gap-2">
-                    <MapPin className="w-5 h-5 text-amber-400 shrink-0" />
-                    <span className="truncate">{item.nome}</span>
+                  <div className="text-base font-extrabold text-white flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <MapPin
+                        className={`w-5 h-5 shrink-0 ${
+                          item.fonte === 'google' ? 'text-sky-400' : 'text-amber-400'
+                        }`}
+                      />
+                      <span className="truncate">{item.nome}</span>
+                    </div>
+                    {item.categoria && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300 shrink-0">
+                        {item.categoria}
+                      </span>
+                    )}
                   </div>
                   {item.subtitulo && (
                     <div className="text-xs font-medium text-slate-300 mt-1 pl-7 truncate">
@@ -2028,128 +2707,245 @@ export default function App() {
   // ECRÃ 3: DEFINIÇÕES DA MOTA, AUTONOMIA & COPILOTO IA
   // ============================================================================
   if (ecraAtivo === 'definicoes') {
-    return (
-      <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-5 flex items-center justify-center overflow-y-auto">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
-            localStorage.setItem('motoatlas_autonomia_deposito', String(autonomiaDepositoKm));
-            localStorage.setItem('gemini_api_key', geminiKey.trim());
-            localStorage.setItem('tomtom_api_key', tomtomKey.trim());
-            localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
-            localStorage.setItem('motoatlas_voz_pt_uri', vozPtUri);
-            localStorage.setItem('motoatlas_cor_ecra_preto', corEcraPreto);
-            setEcraAtivo('home');
-          }}
-          className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 w-full max-w-2xl space-y-4 shadow-2xl my-auto"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
-              <Bike className="w-5 h-5 text-amber-400" />
-              <span>Configuração da Mota & Copiloto IA</span>
-            </h2>
-            <button
-              type="button"
-              onClick={() => setEcraAtivo('home')}
-              className="p-2 rounded-xl bg-slate-800 text-slate-300"
-            >
-              <X className="w-6 h-6" />
-            </button>
-          </div>
+    const autonomiaCalculadaPorConsumo =
+      consumoMedioL100 > 0
+        ? Math.round((capacidadeDepositoL / consumoMedioL100) * 100)
+        : autonomiaDepositoKm;
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-extrabold text-amber-300">
-                Emblema da Mota (pasta public/logos/):
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
-                  setEcraAtivo('home');
-                  setMostrarSplash(true);
-                  setTimeout(() => setMostrarSplash(false), 1800);
-                }}
-                className="text-xs font-extrabold text-sky-300 underline"
-              >
-                Pré-visualizar Splash
-              </button>
-            </div>
+    const abaAtivaEfetiva = abaConfigAberta || 'mota';
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
-              {MARCAS_MOTA.map((marca) => {
-                const selecionada = marcaMotaId === marca.id;
-                return (
+    const renderConteudoMota = () => (
+      <div className="space-y-3.5">
+        {/* Sub-aba extensível para escolha do Logótipo */}
+                <div className="rounded-xl border border-slate-800 bg-slate-900/90 overflow-hidden">
                   <button
-                    key={marca.id}
                     type="button"
-                    onClick={() => setMarcaMotaId(marca.id)}
-                    className={`p-2 rounded-xl border-2 text-left flex items-center gap-2.5 transition-all ${
-                      selecionada
-                        ? 'bg-slate-800 border-amber-400 shadow-md'
-                        : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
-                    }`}
+                    onClick={() => setAbaLogotipoAberta((v) => !v)}
+                    className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-800/70"
                   >
-                    <MotoBrandLogo marcaId={marca.id} size="sm" />
-                    <span className="text-xs font-extrabold text-white truncate">
-                      {marca.nome}
-                    </span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <MotoBrandLogo marcaId={marcaMotaId} size="sm" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-amber-300">
+                          Emblema / Marca da Mota
+                        </div>
+                        <div className="text-[11px] text-slate-300 truncate">
+                          Selecionado: <strong className="text-white">{marcaAtivaObj.nome}</strong>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-bold text-sky-300">
+                        {abaLogotipoAberta ? 'Fechar' : 'Alterar'}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-400 transition-transform ${
+                          abaLogotipoAberta ? 'rotate-180 text-amber-300' : ''
+                        }`}
+                      />
+                    </div>
                   </button>
-                );
-              })}
+
+                  {abaLogotipoAberta && (
+                    <div className="p-3 pt-2 border-t border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-slate-400">
+                          Escolhe o logótipo apresentado no arranque e no painel:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
+                            setEcraAtivo('home');
+                            setMostrarSplash(true);
+                            setTimeout(() => setMostrarSplash(false), 1800);
+                          }}
+                          className="text-[11px] font-extrabold text-sky-300 underline shrink-0"
+                        >
+                          Pré-visualizar Splash
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                        {MARCAS_MOTA.map((marca) => {
+                          const selecionada = marcaMotaId === marca.id;
+                          return (
+                            <button
+                              key={marca.id}
+                              type="button"
+                              onClick={() => {
+                                setMarcaMotaId(marca.id);
+                                setAbaLogotipoAberta(false);
+                              }}
+                              className={`p-2 rounded-xl border-2 text-left flex items-center gap-2.5 transition-all ${
+                                selecionada
+                                  ? 'bg-slate-800 border-amber-400 shadow-md'
+                                  : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                              }`}
+                            >
+                              <MotoBrandLogo marcaId={marca.id} size="sm" />
+                              <span className="text-xs font-extrabold text-white truncate">
+                                {marca.nome}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Dados da Máquina: Modelo e Matrícula (lado a lado em vertical e horizontal) */}
+                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1 min-w-0">
+                      <label className="text-[11px] font-extrabold uppercase tracking-wide text-slate-300 block truncate">
+                        Modelo da Mota
+                      </label>
+                      <input
+                        type="text"
+                        value={modeloMota}
+                        onChange={(e) => setModeloMota(e.target.value)}
+                        placeholder="Ex: NC750X, NT1100..."
+                        className="w-full rounded-xl px-2.5 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="space-y-1 min-w-0">
+                      <label className="text-[11px] font-extrabold uppercase tracking-wide text-slate-300 block truncate">
+                        Matrícula
+                      </label>
+                      <input
+                        type="text"
+                        value={matriculaMota}
+                        onChange={(e) => setMatriculaMota(e.target.value.toUpperCase())}
+                        placeholder="00-AA-00"
+                        className="w-full rounded-xl px-2.5 py-2 text-sm uppercase"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Depósito, Consumo Médio e Autonomia (3 colunas alinhadas com rótulos de 1 linha) */}
+                  <div className="grid grid-cols-3 gap-2 items-end pt-1 border-t border-slate-800/80">
+                    <div className="space-y-1 min-w-0">
+                      <label className="text-[11px] font-extrabold text-slate-200 block truncate">
+                        Depósito (L)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={4}
+                        max={40}
+                        value={capacidadeDepositoL}
+                        onChange={(e) => {
+                          const litros = Number(e.target.value);
+                          setCapacidadeDepositoL(litros);
+                          if (litros > 0 && consumoMedioL100 > 0) {
+                            setAutonomiaDepositoKm(Math.round((litros / consumoMedioL100) * 100));
+                          }
+                        }}
+                        className="w-full rounded-xl px-2.5 py-2 text-sm font-bold text-center"
+                      />
+                    </div>
+
+                    <div className="space-y-1 min-w-0">
+                      <label className="text-[11px] font-extrabold text-slate-200 block truncate">
+                        Consumo (L/100)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={1.5}
+                        max={15}
+                        value={consumoMedioL100}
+                        onChange={(e) => {
+                          const cons = Number(e.target.value);
+                          setConsumoMedioL100(cons);
+                          if (capacidadeDepositoL > 0 && cons > 0) {
+                            setAutonomiaDepositoKm(Math.round((capacidadeDepositoL / cons) * 100));
+                          }
+                        }}
+                        className="w-full rounded-xl px-2.5 py-2 text-sm font-bold text-center"
+                      />
+                    </div>
+
+                    <div className="space-y-1 min-w-0">
+                      <label className="text-[11px] font-extrabold text-amber-300 block truncate">
+                        Autonomia (km)
+                      </label>
+                      <input
+                        type="number"
+                        min={80}
+                        max={700}
+                        value={autonomiaDepositoKm}
+                        onChange={(e) => setAutonomiaDepositoKm(Number(e.target.value))}
+                        className="w-full rounded-xl px-2.5 py-2 text-sm font-bold text-center"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-[11px] text-slate-300">
+                  <div className="truncate">
+                    Cálculo consumo:{' '}
+                    <strong className="text-emerald-300">~{autonomiaCalculadaPorConsumo} km</strong>
+                  </div>
+                  <div className="text-right truncate">
+                    Corrente:{' '}
+                    <strong className="text-sky-300">{Math.round(kmDesdeLubrificacao)} / 600 km</strong>
+                  </div>
+                </div>
+      </div>
+    );
+
+    const renderConteudoCondutor = () => (
+      <div className="space-y-2.5">
+        {/* Perfil do Piloto & Preferências de Alerta */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1 min-w-0">
+              <label className="text-[11px] font-extrabold uppercase tracking-wide text-slate-300 block truncate">
+                Nome / Alcunha
+              </label>
+              <input
+                type="text"
+                value={nomeCondutor}
+                onChange={(e) => setNomeCondutor(e.target.value)}
+                placeholder="Ex: Piloto MotoAtlas"
+                className="w-full rounded-xl px-2.5 py-2 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1 min-w-0">
+              <label className="text-[11px] font-extrabold uppercase tracking-wide text-slate-300 block truncate">
+                Margem Radar
+              </label>
+              <select
+                value={excessoVelocidade}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setExcessoVelocidade(val);
+                  localStorage.setItem('excesso_velocidade_kmh', String(val));
+                }}
+                className="w-full rounded-xl px-2.5 py-2 text-sm font-extrabold"
+              >
+                <option value={0}>0 km/h (Rigoroso)</option>
+                <option value={5}>+5 km/h</option>
+                <option value={10}>+10 km/h</option>
+                <option value={15}>+15 km/h</option>
+                <option value={20}>+20 km/h</option>
+              </select>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
-            <div className="space-y-1">
-              <label className="text-xs font-extrabold text-slate-200">
-                Autonomia Total do Depósito (km)
+          <div className="pt-1.5 border-t border-slate-800/80 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] font-extrabold text-slate-200 truncate">
+                Desvio máximo IA (chuva / pontos negros)
               </label>
-              <input
-                type="number"
-                min={80}
-                max={700}
-                value={autonomiaDepositoKm}
-                onChange={(e) => setAutonomiaDepositoKm(Number(e.target.value))}
-                className="w-full rounded-xl px-3 py-2.5 text-base"
-              />
+              <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[11px] font-black shrink-0">
+                +{toleranciaDesvioMin} min
+              </span>
             </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-extrabold text-slate-200">
-                Google Gemini API Key (Copiloto IA)
-              </label>
-              <input
-                type="password"
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder="AIzaSy..."
-                className="w-full rounded-xl px-3 py-2.5 text-base"
-              />
-            </div>
-
-            <div className="space-y-1 sm:col-span-2">
-              <label className="text-xs font-extrabold text-slate-200">
-                TomTom Traffic API Key (Trânsito, Acidentes & Cortes de Estrada em Tempo Real)
-              </label>
-              <input
-                type="password"
-                value={tomtomKey}
-                onChange={(e) => setTomtomKey(e.target.value)}
-                placeholder="Chave gratuita developer.tomtom.com..."
-                className="w-full rounded-xl px-3 py-2.5 text-base"
-              />
-              <p className="text-[11px] text-slate-400">
-                Opcional (plano gratuito até 2.500 pedidos/dia em developer.tomtom.com). Ativa alertas de acidentes, filas e cortes de via no mapa, na voz e no Copiloto IA.
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-extrabold text-slate-200">
-              Desvio máximo aceitável para evitar chuva/pontos negros: {toleranciaDesvioMin} min
-            </label>
             <input
               type="range"
               min={5}
@@ -2157,147 +2953,898 @@ export default function App() {
               step={5}
               value={toleranciaDesvioMin}
               onChange={(e) => setToleranciaDesvioMin(Number(e.target.value))}
-              className="w-full accent-amber-500 h-8"
+              className="w-full accent-amber-500 h-6"
             />
           </div>
+        </div>
 
-          {/* Voz do Intercomunicador & Cor Néon do Ecrã Preto */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
-            <div className="space-y-1.5">
-              <label className="text-xs font-extrabold text-slate-200">
-                Voz do Copiloto / Intercomunicador (Português)
-              </label>
-              <div className="flex gap-2">
-                <select
-                  value={vozPtUri}
-                  onChange={(e) => setVozPtUri(e.target.value)}
-                  className="flex-1 rounded-xl px-3 py-2.5 text-sm bg-slate-950 border border-slate-700 text-white"
-                >
-                  <option value="">Voz Portuguesa Automática (Padrão)</option>
-                  {vozesPtDisponiveis.map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() =>
-                    falarComIntercom(
-                      'Teste de voz do MotoAtlas Solo. A duzentos metros, sair na segunda saída da rotunda.',
-                      true,
-                      vozPtUri
-                    )
-                  }
-                  className="px-3 py-2.5 rounded-xl bg-sky-500/20 border border-sky-400 text-sky-300 text-xs font-extrabold shrink-0"
-                >
-                  Testar
-                </button>
-              </div>
-              {vozesPtDisponiveis.length === 0 && (
-                <p className="text-[11px] text-slate-400">
-                  A usar a voz portuguesa nativa do dispositivo.
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-extrabold text-slate-200">
-                Cor dos Sinais no Ecrã Preto (Alto Contraste)
-              </label>
-              <div className="grid grid-cols-5 gap-1.5">
-                {[
-                  { id: 'amarelo_neon', nome: 'Amarelo', hex: '#fde047' },
-                  { id: 'verde_neon', nome: 'Verde', hex: '#4ade80' },
-                  { id: 'azul_neon', nome: 'Azul', hex: '#38bdf8' },
-                  { id: 'branco', nome: 'Branco', hex: '#ffffff' },
-                  { id: 'laranja_neon', nome: 'Laranja', hex: '#fb923c' },
-                ].map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setCorEcraPreto(c.id as any)}
-                    className={`py-2 px-1 rounded-xl border-2 flex flex-col items-center justify-center gap-1 transition-all ${
-                      corEcraPreto === c.id
-                        ? 'border-white bg-slate-800 scale-105'
-                        : 'border-slate-700 bg-slate-950 opacity-80'
-                    }`}
-                  >
-                    <span
-                      className="w-5 h-5 rounded-full border border-black/40 shadow"
-                      style={{ backgroundColor: c.hex }}
-                    />
-                    <span className="text-[10px] font-extrabold text-slate-200">{c.nome}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Aprendizagem Local de Hábitos de Condução (100% Offline) */}
-          <div className="bg-slate-950/80 border border-sky-500/40 rounded-2xl p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase text-sky-300 flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4" />
-                <span>Memória & Hábitos de Condução (100% Local)</span>
-              </span>
-              {perfilHabitos.totalViagensAnalisadas > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setPerfilHabitos(limparPerfilHabitos())}
-                  className="text-[11px] font-bold text-rose-300 hover:text-rose-200 underline"
-                >
-                  Limpar memória
-                </button>
-              )}
-            </div>
-
-            {perfilHabitos.totalViagensAnalisadas > 0 ? (
-              <div className="space-y-1.5 text-xs text-slate-300">
-                <div className="flex flex-wrap gap-3">
-                  <span>
-                    Viagens analisadas: <strong className="text-white">{perfilHabitos.totalViagensAnalisadas}</strong>
-                  </span>
-                  <span>
-                    Distância acumulada: <strong className="text-emerald-300">{perfilHabitos.totalKmAnalisados} km</strong>
-                  </span>
-                  <span>
-                    Ritmo médio: <strong className="text-amber-300">{perfilHabitos.velocidadeCruzeiroGlobalKmh} km/h</strong>
-                  </span>
-                </div>
-                {perfilHabitos.corredores.length > 0 && (
-                  <div className="text-[11px] text-slate-400">
-                    Corredores frequentes:{' '}
-                    <strong className="text-slate-200">
-                      {perfilHabitos.corredores
-                        .slice(0, 3)
-                        .map((c) => `${c.destinoChave} (${c.totalViagens}x)`)
-                        .join(' • ')}
-                    </strong>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-400">
-                A aplicação aprende automaticamente os teus corredores habituais, horários de viagem, tempos reais e travagens fortes a cada percurso concluído — tudo guardado apenas neste dispositivo.
-              </p>
+        {/* Aprendizagem Local de Hábitos de Condução (100% Offline) */}
+        <div className="bg-slate-900/90 border border-sky-500/40 rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase text-sky-300 flex items-center gap-1.5 truncate">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Memória & Hábitos (100% Local)</span>
+            </span>
+            {perfilHabitos.totalViagensAnalisadas > 0 && (
+              <button
+                type="button"
+                onClick={() => setPerfilHabitos(limparPerfilHabitos())}
+                className="text-[11px] font-bold text-rose-300 hover:text-rose-200 underline shrink-0"
+              >
+                Limpar
+              </button>
             )}
           </div>
 
-          <div className="flex justify-end gap-3 pt-2">
+          {perfilHabitos.totalViagensAnalisadas > 0 ? (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-1">
+                  <div className="text-[10px] text-slate-400 uppercase font-bold">Viagens</div>
+                  <div className="text-xs font-black text-white">{perfilHabitos.totalViagensAnalisadas}</div>
+                </div>
+                <div className="bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-1">
+                  <div className="text-[10px] text-slate-400 uppercase font-bold">Distância</div>
+                  <div className="text-xs font-black text-emerald-300">{perfilHabitos.totalKmAnalisados} km</div>
+                </div>
+                <div className="bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-1">
+                  <div className="text-[10px] text-slate-400 uppercase font-bold">Ritmo</div>
+                  <div className="text-xs font-black text-amber-300">{perfilHabitos.velocidadeCruzeiroGlobalKmh} km/h</div>
+                </div>
+              </div>
+              {perfilHabitos.corredores.length > 0 && (
+                <div className="text-[11px] text-slate-400 truncate">
+                  Rotas frequentes:{' '}
+                  <strong className="text-slate-200">
+                    {perfilHabitos.corredores
+                      .slice(0, 3)
+                      .map((c) => `${c.destinoChave} (${c.totalViagens}x)`)
+                      .join(' • ')}
+                  </strong>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-400 leading-snug">
+              Aprende automaticamente os teus corredores habituais, tempos reais e travagens fortes a cada percurso concluído — guardado apenas neste dispositivo.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+
+    const renderConteudoAplicacao = () => (
+      <div className="space-y-3.5">
+        {/* 4 Vistas do Mapa de Navegação */}
+                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 space-y-2">
+                  <label className="text-xs font-extrabold uppercase text-sky-300 block">
+                    Vista & Câmara do Mapa (4 Modos)
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: '2d', nome: '2D', desc: 'Plana' },
+                        { id: '3d_simples', nome: '3D Simples', desc: 'Rota Limpa' },
+                        { id: 'bird_view', nome: 'Bird View', desc: 'Aérea + 3D' },
+                        { id: 'carta_militar', nome: 'Carta Militar', desc: 'Topográfica' },
+                      ] as const
+                    ).map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setPerspetivaMapa(v.id);
+                          localStorage.setItem('motoatlas_perspetiva_mapa', v.id);
+                        }}
+                        className={`py-2 px-2 rounded-xl border-2 text-center transition-all ${
+                          perspetivaMapa === v.id
+                            ? v.id === 'carta_militar'
+                              ? 'bg-emerald-500/20 border-emerald-400 text-white'
+                              : 'bg-sky-500/20 border-sky-400 text-white'
+                            : 'bg-slate-950 border-slate-800 text-slate-400'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold leading-tight">{v.nome}</div>
+                        <div className="text-[10px] text-slate-400 leading-tight mt-0.5">{v.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Voz do Intercomunicador & Cor Néon do Ecrã Preto */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="text-xs font-extrabold text-slate-200 block truncate">
+                      Voz do Copiloto / Intercomunicador (PT)
+                    </label>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <select
+                        value={vozPtUri}
+                        onChange={(e) => setVozPtUri(e.target.value)}
+                        className="min-w-0 flex-1 w-full rounded-xl px-2.5 py-2 text-xs sm:text-sm bg-slate-950 border border-slate-700 text-white truncate"
+                      >
+                        <option value="">Voz Portuguesa Automática</option>
+                        {vozesPtDisponiveis.map((v) => (
+                          <option key={v.voiceURI} value={v.voiceURI}>
+                            {v.name} ({v.lang})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          falarComIntercom(
+                            'Teste de voz do MotoAtlas Solo. A duzentos metros, sair na segunda saída da rotunda.',
+                            true,
+                            vozPtUri
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl bg-sky-500/20 border border-sky-400 text-sky-300 text-xs font-extrabold shrink-0"
+                      >
+                        Testar
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="text-xs font-extrabold text-slate-200 block truncate">
+                      Cor dos Sinais no Ecrã Preto
+                    </label>
+                    <div className="grid grid-cols-5 gap-1">
+                      {[
+                        { id: 'amarelo_neon', nome: 'Amarelo', hex: '#fde047' },
+                        { id: 'verde_neon', nome: 'Verde', hex: '#4ade80' },
+                        { id: 'azul_neon', nome: 'Azul', hex: '#38bdf8' },
+                        { id: 'branco', nome: 'Branco', hex: '#ffffff' },
+                        { id: 'laranja_neon', nome: 'Laranja', hex: '#fb923c' },
+                      ].map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setCorEcraPreto(c.id as any)}
+                          className={`py-1.5 px-0.5 rounded-xl border-2 flex flex-col items-center justify-center gap-1 min-w-0 transition-all ${
+                            corEcraPreto === c.id
+                              ? 'border-white bg-slate-800'
+                              : 'border-slate-700 bg-slate-950 opacity-80'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/40 shadow shrink-0"
+                            style={{ backgroundColor: c.hex }}
+                          />
+                          <span className="text-[9px] font-extrabold text-slate-200 truncate max-w-full">
+                            {c.nome}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sensor de Inclinação da Mota (Lean Angle) & Calibração 0° */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-slate-200 block">
+                      Inclinação da Mota (Lean Angle) • Gravado no GPX
+                    </label>
+                    <span className="text-xs font-black text-amber-300">
+                      {Math.abs(inclinacaoMotaGraus)}°{' '}
+                      {inclinacaoMotaGraus < -1 ? 'Esq' : inclinacaoMotaGraus > 1 ? 'Dir' : 'Centro'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[11px] text-slate-300 leading-tight">
+                      Máx sessão: <strong className="text-sky-300">{maxInclinacaoSessao.esq}° Esq</strong> /{' '}
+                      <strong className="text-amber-300">{maxInclinacaoSessao.dir}° Dir</strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void ativarBussolaDispositivo();
+                        calibrarZeroInclinacao();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] shrink-0 active:scale-95"
+                    >
+                      Calibrar 0° (Mota Direita)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cor Fluorescente da Rota no Mapa */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-slate-200 block">
+                      Cor Fluorescente da Rota no Mapa
+                    </label>
+                    <span className="text-[10px] font-bold text-slate-400">
+                      Alto contraste dia/noite
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                    {[
+                      { id: 'auto', nome: 'Atual (Auto)', hex: '#00f0ff', hex2: '#ff2e93' },
+                      { id: '#00f0ff', nome: 'Ciano Flúor', hex: '#00f0ff' },
+                      { id: '#ff2e93', nome: 'Magenta', hex: '#ff2e93' },
+                      { id: '#39ff14', nome: 'Verde Lima', hex: '#39ff14' },
+                      { id: '#fefe22', nome: 'Amarelo Flúor', hex: '#fefe22' },
+                      { id: '#ff5f1f', nome: 'Laranja Flúor', hex: '#ff5f1f' },
+                      { id: '#bf00ff', nome: 'Violeta Néon', hex: '#bf00ff' },
+                    ].map((opt) => {
+                      const selecionado = corRotaFluorescente === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setCorRotaFluorescente(opt.id);
+                            localStorage.setItem('motoatlas_cor_rota_fluorescente', opt.id);
+                          }}
+                          className={`py-2 px-1 rounded-xl border-2 flex flex-col items-center justify-center gap-1.5 min-w-0 transition-all ${
+                            selecionado
+                              ? 'border-white bg-slate-800 shadow-md'
+                              : 'border-slate-700/90 bg-slate-950 hover:border-slate-500 opacity-85'
+                          }`}
+                        >
+                          <span
+                            className="w-5 h-5 rounded-full border-2 border-slate-950 shadow shrink-0"
+                            style={{
+                              background: opt.hex2
+                                ? `linear-gradient(135deg, ${opt.hex} 50%, ${opt.hex2} 50%)`
+                                : opt.hex,
+                              boxShadow: `0 0 8px ${opt.hex}88`,
+                            }}
+                          />
+                          <span className="text-[9px] font-extrabold text-slate-100 truncate max-w-full leading-tight">
+                            {opt.nome}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Chaves API (Gemini IA & TomTom Traffic) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                  <div className="space-y-1">
+                    <label className="text-xs font-extrabold text-slate-200">
+                      Google API Key (Copiloto IA + Pesquisa POI)
+                    </label>
+                    <input
+                      type="password"
+                      value={geminiKey}
+                      onChange={(e) => setGeminiKey(e.target.value)}
+                      placeholder="AIzaSy..."
+                      className="w-full rounded-xl px-3 py-2 text-sm"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      Ativa a IA e a pesquisa de Pontos de Interesse Google (se Places API estiver ativa na chave).
+                    </p>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-extrabold text-slate-200">
+                      TomTom Traffic API Key (Trânsito Live)
+                    </label>
+                    <input
+                      type="password"
+                      value={tomtomKey}
+                      onChange={(e) => setTomtomKey(e.target.value)}
+                      placeholder="Chave developer.tomtom.com..."
+                      className="w-full rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                {/* Cópia de Segurança Integral (Exportar / Restaurar) */}
+                <div className="bg-sky-950/35 border border-sky-500/40 rounded-xl p-3 space-y-2.5">
+                  <div className="space-y-1">
+                    <div className="text-xs font-extrabold uppercase text-sky-300 flex items-center gap-1.5">
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>Cópia de Segurança Integral (Backup)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-snug">
+                      Exporta ou restaura num único ficheiro <span className="font-mono text-sky-200">.json</span> toda a tua MotoAtlas (mota, odómetros, atalhos, trilhos GPX/KMZ, diário de bordo, radares pessoais, chaves API e definições).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportarCopiaSeguranca}
+                      className="w-full py-2 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Guardar Cópia</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => inputRestauroBackupRef.current?.click()}
+                      className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-sky-400/50 text-sky-200 font-extrabold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span>Restaurar...</span>
+                    </button>
+                    <input
+                      ref={inputRestauroBackupRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleImportarCopiaSeguranca}
+                      className="hidden"
+                    />
+                  </div>
+                  {estadoBackupMsg && (
+                    <div className="text-[11px] font-bold text-emerald-300 bg-slate-950/80 border border-emerald-500/40 rounded-lg px-2.5 py-1.5">
+                      {estadoBackupMsg}
+                    </div>
+                  )}
+                </div>
+
+                {/* Zona Segura de Reinicialização Total da Aplicação */}
+                <div className="bg-rose-950/35 border border-rose-500/40 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold uppercase text-rose-300 flex items-center gap-1.5">
+                      <RefreshCw className="w-4 h-4 shrink-0" />
+                      <span>Repor de Fábrica</span>
+                    </div>
+                    {!confirmarResetTotal && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmarResetTotal(true)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/60 text-rose-200 font-extrabold text-xs shrink-0"
+                      >
+                        Reiniciar App...
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    Apaga todas as preferências, atalhos, histórico de viagens, odómetro, radares pessoais e chaves API guardadas neste dispositivo.
+                  </p>
+
+                  {confirmarResetTotal && (
+                    <div className="bg-slate-950/90 border border-rose-500 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-xs font-bold text-rose-200">
+                        Tens a certeza? Esta ação limpa todos os dados locais e reinicia a MotoAtlas do zero.
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmarResetTotal(false)}
+                          className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleReiniciarAplicacaoTotal}
+                          className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shadow-lg"
+                        >
+                          Confirmar e Limpar Tudo
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+      </div>
+    );
+
+    const renderConteudoMapas = () => (
+      <div className="space-y-3">
+        <input
+                  ref={pmtilesInputRef}
+                  type="file"
+                  accept=".pmtiles,application/octet-stream"
+                  onChange={handleImportarPMTiles}
+                  className="hidden"
+                />
+
+                {/* Barra de progresso de download/importação */}
+                {progressoDownloadPMTiles && (
+                  <div className="bg-slate-900 border border-amber-400/60 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-amber-300">
+                        {progressoDownloadPMTiles.texto}
+                      </span>
+                      {abortDownloadPMTilesRef.current && (
+                        <button
+                          type="button"
+                          onClick={() => abortDownloadPMTilesRef.current?.abort()}
+                          className="text-[11px] font-extrabold text-rose-300 underline shrink-0"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </div>
+                    {progressoDownloadPMTiles.percentagem !== null && (
+                      <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-400 transition-all duration-200"
+                          style={{ width: `${progressoDownloadPMTiles.percentagem}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Lista de Regiões já guardadas no iPhone */}
+                {regioesOffline.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-extrabold uppercase text-slate-400">
+                      Mapas offline guardados no dispositivo (troca automática por GPS):
+                    </div>
+                    {regioesOffline.map((reg) => (
+                      <div
+                        key={reg.id}
+                        className="text-xs text-slate-200 flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-white truncate">{reg.nomeRegiao}</div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {reg.nomeFicheiro} • {formatarTamanhoMB(reg.tamanhoBytes)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const restante = await removerRegiaoPMTiles(reg.id);
+                            setRegioesOffline(restante);
+                            setOfflineMapVersion((v) => v + 1);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 border border-rose-500/50 text-[11px] font-extrabold text-rose-300 shrink-0"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400 bg-slate-900/70 border border-slate-800 rounded-xl p-3">
+                    Ainda não tens nenhum mapa vetorial <strong className="text-slate-200">.pmtiles</strong> guardado offline. Importa da pasta Ficheiros ou descarrega abaixo.
+                  </div>
+                )}
+
+                {/* Opção 1: Importar região .pmtiles da pasta Ficheiros do iPhone */}
+                <button
+                  type="button"
+                  onClick={() => pmtilesInputRef.current?.click()}
+                  className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border-2 border-emerald-400 text-emerald-200 text-xs font-black flex items-center justify-center gap-1.5"
+                >
+                  <span>📂 Adicionar Região da Pasta Ficheiros (.pmtiles)</span>
+                </button>
+
+                {/* Opção 2: Descarregar diretamente para o iPhone por link HTTPS */}
+                <div className="bg-slate-900/75 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                  <div className="text-[11px] font-extrabold text-sky-300">
+                    ⬇️ Descarregar Região Diretamente no iPhone (Link HTTPS .pmtiles):
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="url"
+                      value={urlDownloadDiretoPMTiles}
+                      onChange={(e) => setUrlDownloadDiretoPMTiles(e.target.value)}
+                      placeholder="https://.../andaluzia.pmtiles"
+                      className="min-w-0 flex-1 rounded-xl px-2.5 py-2 text-xs bg-slate-950 border border-slate-700 text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={Boolean(progressoDownloadPMTiles)}
+                      onClick={() => handleIniciarDownloadRegiaoPMTiles(urlDownloadDiretoPMTiles)}
+                      title="Descarregar região .pmtiles"
+                      aria-label="Descarregar região .pmtiles"
+                      className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-black flex items-center justify-center shrink-0 shadow"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Catálogo rápido de Regiões Ibéricas / França */}
+                <details className="bg-slate-900/60 border border-slate-800 rounded-xl px-3 py-2">
+                  <summary className="text-[11px] font-extrabold text-slate-300 cursor-pointer select-none">
+                    🗺️ Catálogo Regional (Portugal, Andaluzia, Extremadura, Galiza, Sul de França)
+                  </summary>
+                  <div className="mt-2.5 space-y-2">
+                    {REGIOES_IBERIA_PRESETS.map((preset) => {
+                      const jaInstalada = regioesOffline.some((r) => r.id === preset.id);
+                      const urlPreset = urlsCatalogoRegioes[preset.id] || '';
+                      return (
+                        <div
+                          key={preset.id}
+                          className="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                                <span>{preset.nome}</span>
+                                <span className="text-[10px] font-bold text-slate-400">
+                                  ({preset.tamanhoEstimado})
+                                </span>
+                                {jaInstalada && (
+                                  <span className="text-[10px] font-black text-emerald-400">
+                                    ✓ Instalada
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400">{preset.descricao}</div>
+                            </div>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="url"
+                              value={urlPreset}
+                              onChange={(e) => {
+                                const atualizado = {
+                                  ...urlsCatalogoRegioes,
+                                  [preset.id]: e.target.value,
+                                };
+                                setUrlsCatalogoRegioes(atualizado);
+                                guardarUrlsCatalogoRegioes(atualizado);
+                              }}
+                              placeholder={`Link HTTPS de ${preset.id}.pmtiles`}
+                              className="flex-1 rounded-lg px-2.5 py-1.5 text-[11px] bg-slate-900 border border-slate-700 text-white"
+                            />
+                            <button
+                              type="button"
+                              disabled={!urlPreset.trim() || Boolean(progressoDownloadPMTiles)}
+                              onClick={() =>
+                                handleIniciarDownloadRegiaoPMTiles(urlPreset, preset.id, preset.nome)
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 text-[11px] font-black shrink-0"
+                            >
+                              Descarregar
+                            </button>
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-mono truncate">
+                            Recorte PC: pmtiles extract &lt;build.pmtiles&gt; {preset.id}.pmtiles{' '}
+                            {preset.bboxCmd}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+      </div>
+    );
+
+    return (
+      <div className="min-h-screen w-full bg-slate-950 text-white p-3 sm:p-5 landscape:p-2.5 flex items-start sm:items-center justify-center overflow-y-auto">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            localStorage.setItem('motoatlas_marca_mota', marcaMotaId);
+            localStorage.setItem('motoatlas_modelo_mota', modeloMota.trim());
+            localStorage.setItem('motoatlas_matricula_mota', matriculaMota.trim().toUpperCase());
+            localStorage.setItem('motoatlas_capacidade_deposito_l', String(capacidadeDepositoL));
+            localStorage.setItem('motoatlas_consumo_medio_l100', String(consumoMedioL100));
+            localStorage.setItem('motoatlas_autonomia_deposito', String(autonomiaDepositoKm));
+            localStorage.setItem('motoatlas_nome_condutor', nomeCondutor.trim());
+            localStorage.setItem('excesso_velocidade_kmh', String(excessoVelocidade));
+            localStorage.setItem('gemini_api_key', geminiKey.trim());
+            localStorage.setItem('tomtom_api_key', tomtomKey.trim());
+            localStorage.setItem('ia_tolerancia_min', String(toleranciaDesvioMin));
+            localStorage.setItem('motoatlas_voz_pt_uri', vozPtUri);
+            localStorage.setItem('motoatlas_cor_ecra_preto', corEcraPreto);
+            localStorage.setItem('motoatlas_cor_rota_fluorescente', corRotaFluorescente);
+            setConfirmarResetTotal(false);
+            setEcraAtivo('home');
+          }}
+          className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 landscape:p-3.5 w-full max-w-2xl landscape:max-w-5xl space-y-3 landscape:space-y-2.5 shadow-2xl my-auto"
+        >
+          {/* Cabeçalho das Configurações */}
+          <div className="flex items-center justify-between pb-2 landscape:pb-1.5 border-b border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 landscape:w-8 landscape:h-8 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center">
+                <Settings className="w-5 h-5 landscape:w-4 landscape:h-4 text-amber-400" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg landscape:text-base font-extrabold text-white leading-tight">
+                  Configurações MotoAtlas
+                </h2>
+                <p className="text-[11px] landscape:text-[10px] text-slate-400">
+                  Mota • Condutor • Aplicação • Mapas Offline
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => setEcraAtivo('home')}
-              className="px-5 py-3 rounded-xl text-sm font-bold bg-slate-800 text-slate-200 min-h-[48px]"
+              onClick={() => {
+                setConfirmarResetTotal(false);
+                setEcraAtivo('home');
+              }}
+              className="p-2 landscape:p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+              aria-label="Fechar configurações"
             >
-              Cancelar
+              <X className="w-6 h-6 landscape:w-5 landscape:h-5" />
             </button>
-            <button
-              type="submit"
-              className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 text-slate-950 min-h-[48px]"
-            >
-              Guardar (v1.9.7)
-            </button>
+          </div>
+
+          {/* ================================================================ */}
+          {/* LAYOUT VERTICAL (PORTRAIT): ACORDEÕES EXPANSÍVEIS               */}
+          {/* ================================================================ */}
+          <div className="landscape:hidden space-y-3">
+            {/* 1. Mota */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setAbaConfigAberta((prev) => (prev === 'mota' ? null : 'mota'))}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/80 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                    <Bike className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-white">Mota</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {marcaAtivaObj.nome}{modeloMota ? ` ${modeloMota}` : ''} • Depósito {capacidadeDepositoL}L • ~{autonomiaDepositoKm} km
+                    </div>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                    abaConfigAberta === 'mota' ? 'rotate-180 text-amber-400' : ''
+                  }`}
+                />
+              </button>
+              {abaConfigAberta === 'mota' && (
+                <div className="px-4 pb-4 pt-2 border-t border-slate-800/80">
+                  {renderConteudoMota()}
+                </div>
+              )}
+            </div>
+
+            {/* 2. Condutor */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setAbaConfigAberta((prev) => (prev === 'condutor' ? null : 'condutor'))}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/80 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center shrink-0">
+                    <User className="w-5 h-5 text-sky-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-white">Condutor</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {nomeCondutor ? nomeCondutor : 'Perfil do Motociclista'} • Margem radar +{excessoVelocidade} km/h • Desvio {toleranciaDesvioMin} min
+                    </div>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                    abaConfigAberta === 'condutor' ? 'rotate-180 text-sky-400' : ''
+                  }`}
+                />
+              </button>
+              {abaConfigAberta === 'condutor' && (
+                <div className="px-4 pb-4 pt-2 border-t border-slate-800/80">
+                  {renderConteudoCondutor()}
+                </div>
+              )}
+            </div>
+
+            {/* 3. Aplicação */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setAbaConfigAberta((prev) => (prev === 'aplicacao' ? null : 'aplicacao'))}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/80 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-400/50 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-5 h-5 text-purple-300" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-white">Aplicação</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      Vista {mapaModo3D ? '3D' : '2D'} • Ecrã Preto • Intercomunicador • Chaves API & Reposição
+                    </div>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                    abaConfigAberta === 'aplicacao' ? 'rotate-180 text-purple-300' : ''
+                  }`}
+                />
+              </button>
+              {abaConfigAberta === 'aplicacao' && (
+                <div className="px-4 pb-4 pt-2 border-t border-slate-800/80">
+                  {renderConteudoAplicacao()}
+                </div>
+              )}
+            </div>
+
+            {/* 4. Mapas Offline */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setAbaConfigAberta((prev) => (prev === 'mapas' ? null : 'mapas'))}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/80 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0">
+                    <MapIcon className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-white flex items-center gap-2">
+                      <span>Mapas Offline</span>
+                      {regioesOffline.length > 0 && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300">
+                          {regioesOffline.length} {regioesOffline.length === 1 ? 'região' : 'regiões'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {regioesOffline.length > 0
+                        ? regioesOffline.map((r) => r.nomeRegiao).join(', ')
+                        : 'Gerir pacotes vetoriais .PMTiles (Portugal, Andaluzia, Galiza...)'}
+                    </div>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                    abaConfigAberta === 'mapas' ? 'rotate-180 text-emerald-400' : ''
+                  }`}
+                />
+              </button>
+              {abaConfigAberta === 'mapas' && (
+                <div className="px-4 pb-4 pt-2 border-t border-slate-800/80">
+                  {renderConteudoMapas()}
+                </div>
+              )}
+            </div>
+
+            {/* Botões de Ação do Rodapé (Vertical) */}
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmarResetTotal(false);
+                  setEcraAtivo('home');
+                }}
+                className="px-5 py-3 rounded-xl text-sm font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 min-h-[48px]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 min-h-[48px] shadow-lg"
+              >
+                Guardar (v2.6.4)
+              </button>
+            </div>
+          </div>
+
+          {/* ================================================================ */}
+          {/* LAYOUT HORIZONTAL (LANDSCAPE): 2 COLUNAS LADO A LADO             */}
+          {/* Coluna Esquerda: Menu das 4 Áreas + Botões Guardar/Cancelar      */}
+          {/* Coluna Direita: Conteúdo detalhado da Área selecionada           */}
+          {/* ================================================================ */}
+          <div className="hidden landscape:grid landscape:grid-cols-12 gap-3 items-stretch">
+            {/* Coluna Esquerda (Menu de Navegação + Ações) */}
+            <div className="col-span-5 flex flex-col justify-between gap-2 bg-slate-950/75 border border-slate-800 rounded-2xl p-2.5">
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAbaConfigAberta('mota')}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                    abaAtivaEfetiva === 'mota'
+                      ? 'bg-amber-500/20 border-amber-400 text-white shadow'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                    <Bike className="w-4 h-4 text-amber-400" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold truncate">Mota</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {marcaAtivaObj.nome}{modeloMota ? ` ${modeloMota}` : ''} • ~{autonomiaDepositoKm} km
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${abaAtivaEfetiva === 'mota' ? 'text-amber-400' : 'text-slate-600'}`} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAbaConfigAberta('condutor')}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                    abaAtivaEfetiva === 'condutor'
+                      ? 'bg-sky-500/20 border-sky-400 text-white shadow'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/50 flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4 text-sky-400" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold truncate">Condutor</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {nomeCondutor || 'Piloto'} • Radar +{excessoVelocidade} km/h
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${abaAtivaEfetiva === 'condutor' ? 'text-sky-400' : 'text-slate-600'}`} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAbaConfigAberta('aplicacao')}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                    abaAtivaEfetiva === 'aplicacao'
+                      ? 'bg-purple-500/20 border-purple-400 text-white shadow'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-purple-500/20 border border-purple-400/50 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-4 h-4 text-purple-300" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold truncate">Aplicação</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {mapaModo3D ? '3D' : '2D'} • Voz • API Keys • Reset
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${abaAtivaEfetiva === 'aplicacao' ? 'text-purple-300' : 'text-slate-600'}`} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAbaConfigAberta('mapas')}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                    abaAtivaEfetiva === 'mapas'
+                      ? 'bg-emerald-500/20 border-emerald-400 text-white shadow'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0">
+                    <MapIcon className="w-4 h-4 text-emerald-400" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold flex items-center gap-1.5">
+                      <span>Mapas Offline</span>
+                      {regioesOffline.length > 0 && (
+                        <span className="text-[9px] font-black px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-300">
+                          {regioesOffline.length}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {regioesOffline.length > 0
+                        ? regioesOffline.map((r) => r.nomeRegiao).join(', ')
+                        : 'Pacotes .PMTiles'}
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${abaAtivaEfetiva === 'mapas' ? 'text-emerald-400' : 'text-slate-600'}`} />
+                </button>
+              </div>
+
+              {/* Botões Guardar / Cancelar sempre visíveis no fundo da coluna esquerda */}
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmarResetTotal(false);
+                    setEcraAtivo('home');
+                  }}
+                  className="py-2.5 px-3 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="py-2.5 px-3 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg"
+                >
+                  Guardar (v2.6.4)
+                </button>
+              </div>
+            </div>
+
+            {/* Coluna Direita (Painel de Detalhes da Aba Ativa) */}
+            <div className="col-span-7 bg-slate-950/75 border border-slate-800 rounded-2xl p-3 max-h-[76vh] overflow-y-auto">
+              {abaAtivaEfetiva === 'mota' && renderConteudoMota()}
+              {abaAtivaEfetiva === 'condutor' && renderConteudoCondutor()}
+              {abaAtivaEfetiva === 'aplicacao' && renderConteudoAplicacao()}
+              {abaAtivaEfetiva === 'mapas' && renderConteudoMapas()}
+            </div>
           </div>
         </form>
       </div>
@@ -2375,6 +3922,15 @@ export default function App() {
     const p = passosLista[proxIdx];
     if (p) {
       falarTexto(`Em ${formatarDistanciaVoz(p.distanciaMetros)}, ${p.instrucao} na ${p.rua}.`);
+      if (Array.isArray(p.coordenada) && p.coordenada.length >= 2) {
+        setSeguirMotoNoMapa(false);
+        setManobraFocadaMapa({
+          lat: p.coordenada[0],
+          lng: p.coordenada[1],
+          instrucao: p.instrucao,
+          trigger: Date.now(),
+        });
+      }
     }
   };
 
@@ -2604,9 +4160,9 @@ export default function App() {
         {renderPainelAlertasExpandido()}
 
         {/* ================================================================= */}
-        {/* 2A. MODO VERTICAL (PORTRAIT)                                      */}
+        {/* 2A. MODO VERTICAL (PORTRAIT) — ZERO DISTRAÇÕES                    */}
         {/* ================================================================= */}
-        <div className="landscape:hidden flex-1 min-h-0 flex flex-col justify-between py-2">
+        <div className="landscape:hidden flex-1 min-h-0 flex flex-col justify-between py-1.5">
           {/* Velocímetro Gigante + Triângulo Amarelo + Limite */}
           <div className="flex items-center justify-between gap-2.5 shrink-0">
             <div
@@ -2670,8 +4226,36 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bloco Central de Manobra (Seta + Metros + Instrução + Rua + Faixas) */}
-          <div className="flex flex-col items-center justify-center gap-3 my-auto">
+          {/* Bloco Central: [Mini Próxima Curva por cima] + [Símbolo Principal] + [Distância] + [Via a seguir por baixo] */}
+          <div className="flex flex-col items-center justify-center gap-2.5 my-auto">
+            {/* Mini-cartão superior: próxima curva logo após a manobra atual (ex.: saída da rotunda) */}
+            {!modoConducaoLivre && proximoPasso && (
+              <div
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-2xl border-2 ${
+                  inv
+                    ? 'bg-[#dfe4db] border-zinc-800 text-zinc-950'
+                    : 'bg-zinc-950 border-zinc-700 text-zinc-200'
+                }`}
+              >
+                <div className="w-7 h-7 flex items-center justify-center shrink-0">
+                  <ManeuverArrow
+                    tipoManobra={proximoPasso.tipoManobra}
+                    modificador={proximoPasso.modificador}
+                    saidaRotunda={proximoPasso.saidaRotunda}
+                        anguloSaidaRotunda={proximoPasso.anguloSaidaRotunda}
+                    strokeWidth={3.2}
+                    corDestaqueRotunda={corDestaqueHex}
+                    invertido={inv}
+                    className={`w-6 h-6 ${corDestaqueTextCls}`}
+                  />
+                </div>
+                <span className="text-xs font-black tracking-tight opacity-85">
+                  +{formatarDistanciaNatural(proximoPasso.distanciaMetros)}
+                </span>
+              </div>
+            )}
+
+            {/* Símbolo Principal da Manobra / Rotunda */}
             <div
               className={`w-44 h-44 rounded-3xl border-[3px] ${corDestaqueBorderCls} flex items-center justify-center shrink-0 p-3 ${
                 inv
@@ -2683,6 +4267,7 @@ export default function App() {
                 tipoManobra={passoAtual?.tipoManobra}
                 modificador={passoAtual?.modificador}
                 saidaRotunda={passoAtual?.saidaRotunda}
+                        anguloSaidaRotunda={passoAtual?.anguloSaidaRotunda}
                 strokeWidth={4.2}
                 corDestaqueRotunda={corDestaqueHex}
                 invertido={inv}
@@ -2690,7 +4275,8 @@ export default function App() {
               />
             </div>
 
-            <div className="text-center space-y-1.5 max-w-xl">
+            {/* Distância & Instrução Direta */}
+            <div className="text-center space-y-1 max-w-xl">
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <span
                   className={`text-6xl font-black tracking-tight ${corDestaqueTextCls} leading-none`}
@@ -2722,30 +4308,63 @@ export default function App() {
                   ? `Rumo ${grausParaPontoCardeal(headingGpsGraus)} (${headingGpsGraus}°) • ${kmSessaoLivre.toFixed(1)} km`
                   : passoAtual?.rua || rotaSelecionada?.resumo}
               </div>
-              <div className="pt-1">
-                <LaneGuidanceBar faixas={passoAtual?.faixas} grande corAtivaHex={corDestaqueHex} invertido={inv} />
-              </div>
             </div>
+
+            {/* Via / Faixa a seguir por baixo do símbolo */}
+            {!modoConducaoLivre && passoAtual?.faixas && passoAtual.faixas.length > 1 && (
+              <div className="pt-1">
+                <LaneGuidanceBar faixas={passoAtual.faixas} grande corAtivaHex={corDestaqueHex} invertido={inv} />
+              </div>
+            )}
           </div>
+
+          <div className="h-1 shrink-0" />
         </div>
 
         {/* ================================================================= */}
         {/* 2B. MODO HORIZONTAL (LANDSCAPE) DIVIDIDO EM 2 METADES:            */}
-        {/*     - ESQUERDA: Indicações (mesmo layout centrado da vertical)    */}
+        {/*     - ESQUERDA: [Mini Próxima Curva] + [Rotunda/Seta] + [Via]     */}
         {/*     - DIREITA: Velocímetro Gigante em cima + Limite & Avisos baixo*/}
         {/* ================================================================= */}
-        <div className="hidden landscape:grid landscape:grid-cols-2 landscape:gap-4 flex-1 min-h-0 py-1.5">
-          {/* METADE ESQUERDA: INDICAÇÕES DE MANOBRA (MESMA HIERARQUIA DA VERTICAL) */}
+        <div className="hidden landscape:grid landscape:grid-cols-2 landscape:gap-4 flex-1 min-h-0 py-1">
+          {/* METADE ESQUERDA: INDICAÇÕES DE MANOBRA LIMPA E SEM RODAPÉ */}
           <div
-            className={`flex flex-col items-center justify-center text-center border-2 rounded-3xl px-3 py-2 min-h-0 gap-1.5 ${
+            className={`flex flex-col items-center justify-center text-center border-2 rounded-3xl px-3 py-1.5 min-h-0 gap-1.5 ${
               inv
                 ? 'bg-[#dfe4db] border-zinc-400'
                 : 'bg-zinc-950/65 border-zinc-900'
             }`}
           >
+            {/* Mini-indicador superior da curva seguinte (ex.: logo após sair da rotunda) */}
+            {!modoConducaoLivre && proximoPasso && (
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl border ${
+                  inv
+                    ? 'bg-[#e7ebe4] border-zinc-800 text-zinc-950'
+                    : 'bg-black border-zinc-700 text-zinc-200'
+                }`}
+              >
+                <div className="w-5 h-5 flex items-center justify-center shrink-0">
+                  <ManeuverArrow
+                    tipoManobra={proximoPasso.tipoManobra}
+                    modificador={proximoPasso.modificador}
+                    saidaRotunda={proximoPasso.saidaRotunda}
+                        anguloSaidaRotunda={proximoPasso.anguloSaidaRotunda}
+                    strokeWidth={3.2}
+                    corDestaqueRotunda={corDestaqueHex}
+                    invertido={inv}
+                    className={`w-4 h-4 ${corDestaqueTextCls}`}
+                  />
+                </div>
+                <span className="text-[11px] font-black tracking-tight opacity-85">
+                  +{formatarDistanciaNatural(proximoPasso.distanciaMetros)}
+                </span>
+              </div>
+            )}
+
             <div className="flex items-center justify-center gap-3.5">
               <div
-                className={`w-32 h-32 rounded-3xl border-[3px] ${corDestaqueBorderCls} flex items-center justify-center shrink-0 p-2.5 ${
+                className={`w-28 h-28 rounded-3xl border-[3px] ${corDestaqueBorderCls} flex items-center justify-center shrink-0 p-2 ${
                   inv ? 'bg-[#e7ebe4]' : 'bg-black'
                 }`}
               >
@@ -2753,10 +4372,11 @@ export default function App() {
                   tipoManobra={passoAtual?.tipoManobra}
                   modificador={passoAtual?.modificador}
                   saidaRotunda={passoAtual?.saidaRotunda}
+                        anguloSaidaRotunda={passoAtual?.anguloSaidaRotunda}
                   strokeWidth={4.2}
                   corDestaqueRotunda={corDestaqueHex}
                   invertido={inv}
-                  className={`w-28 h-28 ${corDestaqueTextCls}`}
+                  className={`w-24 h-24 ${corDestaqueTextCls}`}
                 />
               </div>
 
@@ -2769,7 +4389,7 @@ export default function App() {
                 {etiquetaSaidaRotunda && (
                   <span
                     style={{ backgroundColor: corDestaqueHex }}
-                    className={`mt-1.5 text-sm font-black px-2.5 py-0.5 rounded-xl ${
+                    className={`mt-1 text-sm font-black px-2.5 py-0.5 rounded-xl ${
                       inv ? 'text-white' : 'text-black'
                     }`}
                   >
@@ -2780,7 +4400,7 @@ export default function App() {
             </div>
 
             <div
-              className={`text-lg font-black leading-tight line-clamp-1 max-w-full ${
+              className={`text-base font-black leading-tight line-clamp-1 max-w-full ${
                 inv ? 'text-zinc-950' : 'text-white'
               }`}
             >
@@ -2789,19 +4409,18 @@ export default function App() {
                 : passoAtual?.instrucao || 'Seguir o trajeto'}
             </div>
 
-            <div
-              className={`text-xs font-extrabold truncate max-w-full ${
-                inv ? 'text-zinc-700' : 'text-zinc-300'
-              }`}
-            >
-              {modoConducaoLivre
-                ? `Rumo ${grausParaPontoCardeal(headingGpsGraus)} (${headingGpsGraus}°) • ${kmSessaoLivre.toFixed(1)} km`
-                : passoAtual?.rua || rotaSelecionada?.resumo}
-            </div>
-
-            {passoAtual?.faixas && passoAtual.faixas.length > 1 && (
-              <div className="pt-0.5">
-                <LaneGuidanceBar faixas={passoAtual.faixas} corAtivaHex={corDestaqueHex} invertido={inv} />
+            {/* Via / Faixa recomendada bem visível por baixo */}
+            {!modoConducaoLivre && passoAtual?.faixas && passoAtual.faixas.length > 1 ? (
+              <LaneGuidanceBar faixas={passoAtual.faixas} corAtivaHex={corDestaqueHex} invertido={inv} />
+            ) : (
+              <div
+                className={`text-xs font-extrabold truncate max-w-full ${
+                  inv ? 'text-zinc-700' : 'text-zinc-300'
+                }`}
+              >
+                {modoConducaoLivre
+                  ? `Rumo ${grausParaPontoCardeal(headingGpsGraus)} (${headingGpsGraus}°) • ${kmSessaoLivre.toFixed(1)} km`
+                  : passoAtual?.rua || rotaSelecionada?.resumo}
               </div>
             )}
           </div>
@@ -2837,10 +4456,40 @@ export default function App() {
               </span>
             </div>
 
-            <div className="w-full flex items-center justify-center gap-4 pt-2 shrink-0">
+            <div className="w-full flex items-center justify-center gap-3 pt-2 shrink-0">
               <div className="w-16 h-16 rounded-full bg-white border-[5px] border-rose-600 flex items-center justify-center shadow-lg shrink-0">
                 <span className="text-2xl font-black text-black leading-none">{limiteVia}</span>
               </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  alternarSilenciarAlertas();
+                }}
+                title={vozAtiva ? 'Silenciar alertas por voz' : 'Ativar alertas por voz'}
+                className={`h-16 px-4 rounded-2xl border-[3px] flex items-center justify-center gap-2 font-black text-sm uppercase tracking-wide transition-all active:scale-95 shrink-0 ${
+                  !vozAtiva
+                    ? inv
+                      ? 'bg-rose-600 border-zinc-950 text-white shadow-lg'
+                      : 'bg-rose-600/90 border-rose-300 text-white shadow-[0_0_20px_rgba(244,63,94,0.55)]'
+                    : inv
+                    ? 'bg-[#e7ebe4] border-zinc-900 text-zinc-950'
+                    : 'bg-zinc-900 border-zinc-600 text-zinc-100'
+                }`}
+              >
+                {vozAtiva ? (
+                  <>
+                    <Volume2 className="w-7 h-7 text-emerald-400 shrink-0" />
+                    <span>Voz</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-7 h-7 text-white shrink-0" />
+                    <span>Mudo</span>
+                  </>
+                )}
+              </button>
 
               {totalAlertasOled > 0 && (
                 <button
@@ -2875,51 +4524,6 @@ export default function App() {
             </div>
           </div>
         </div>
-
-        {/* ================================================================= */}
-        {/* 3. RODAPÉ COMPACTO: A SEGUIR + DISTÂNCIA / CHEGADA                */}
-        {/* ================================================================= */}
-        <div
-          className={`border-t pt-1.5 flex items-center justify-between gap-2 text-xs shrink-0 ${
-            inv ? 'border-zinc-400' : 'border-zinc-900'
-          }`}
-        >
-          <div
-            className={`flex items-center gap-1.5 min-w-0 ${
-              inv ? 'text-zinc-900' : 'text-zinc-300'
-            }`}
-          >
-            <div className="w-4 h-4 shrink-0">
-              <ManeuverArrow
-                tipoManobra={proximoPasso?.tipoManobra}
-                modificador={proximoPasso?.modificador}
-                saidaRotunda={proximoPasso?.saidaRotunda}
-                strokeWidth={inv ? 3.2 : 2.5}
-                corDestaqueRotunda={inv ? '#09090b' : '#fbbf24'}
-                invertido={inv}
-                className={`w-4 h-4 ${inv ? 'text-zinc-950' : 'text-amber-400'}`}
-              />
-            </div>
-            <span className={`font-black shrink-0 ${inv ? 'text-zinc-950' : 'text-amber-400'}`}>
-              A SEGUIR:
-            </span>
-            <span className="truncate font-bold">
-              {proximoPasso
-                ? `${proximoPasso.instrucao} (${proximoPasso.rua}) +${formatarDistanciaNatural(proximoPasso.distanciaMetros)}`
-                : 'Destino final'}
-            </span>
-          </div>
-
-          <div
-            className={`font-black shrink-0 ${
-              inv ? 'text-emerald-900' : 'text-emerald-400'
-            }`}
-          >
-            {rotaSelecionada
-              ? `${rotaSelecionada.distanciaKm} km • ${horaChegadaPrevista}`
-              : 'Condução Livre'}
-          </div>
-        </div>
       </div>
     );
   }
@@ -2930,11 +4534,12 @@ export default function App() {
   return (
     <div
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       className="fixed inset-0 w-screen h-screen bg-slate-950 flex flex-col sm:flex-row overflow-hidden select-none"
     >
       {!soMapaExpandido && (
-        <aside className="w-full sm:w-[48%] md:w-[46%] max-h-[58vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col justify-between z-20 overflow-hidden">
+        <aside className="w-full sm:w-[48%] md:w-[46%] max-h-[54vh] sm:max-h-full sm:h-full bg-slate-900 border-b-2 sm:border-b-0 sm:border-r-2 border-slate-700 flex flex-col z-20 overflow-y-auto overscroll-contain touch-pan-y">
           <div className="p-2 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-1.5 shrink-0">
             <button
               onClick={() => {
@@ -2970,6 +4575,45 @@ export default function App() {
               </div>
             </div>
 
+            {!modoConducaoLivre && !emNavegacao && destino && (() => {
+              const jaGuardado = locaisSalvos.some(
+                (l) =>
+                  Math.abs(l.lat - destino.lat) < 0.0008 &&
+                  Math.abs(l.lng - destino.lng) < 0.0008
+              );
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (jaGuardado) {
+                      setLocaisSalvos((prev) =>
+                        prev.filter(
+                          (l) =>
+                            !(
+                              Math.abs(l.lat - destino.lat) < 0.0008 &&
+                              Math.abs(l.lng - destino.lng) < 0.0008
+                            )
+                        )
+                      );
+                      setModalSalvarAtalhoDestino(false);
+                    } else {
+                      setNomeAtalhoDestino(destino.nome);
+                      setModalSalvarAtalhoDestino((v) => !v);
+                    }
+                  }}
+                  title={jaGuardado ? 'Remover dos atalhos rápidos' : 'Guardar este destino como atalho rápido'}
+                  className={`h-10 px-2.5 rounded-xl font-extrabold text-xs border flex items-center gap-1 shrink-0 transition-colors ${
+                    jaGuardado
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-300'
+                      : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200'
+                  }`}
+                >
+                  <Star className={`w-3.5 h-3.5 ${jaGuardado ? 'fill-amber-400 text-amber-400' : 'text-amber-300'}`} />
+                  <span className="hidden sm:inline">{jaGuardado ? 'Atalho' : 'Guardar'}</span>
+                </button>
+              );
+            })()}
+
             <button
               onClick={() => {
                 if (emNavegacao || modoConducaoLivre) finalizarEGuardarTelemetria();
@@ -2991,6 +4635,46 @@ export default function App() {
               <span>Sair</span>
             </button>
           </div>
+
+          {/* Barra de confirmação rápida para criar atalho do destino verificado no mapa */}
+          {modalSalvarAtalhoDestino && destino && !modoConducaoLivre && !emNavegacao && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const nomeFinal = nomeAtalhoDestino.trim() || destino.nome;
+                const novoAtalho: LocalPonto = {
+                  ...destino,
+                  nome: nomeFinal,
+                  subtitulo: destino.subtitulo || `${destino.lat.toFixed(4)}, ${destino.lng.toFixed(4)}`,
+                };
+                setLocaisSalvos((prev) => [novoAtalho, ...prev]);
+                setModalSalvarAtalhoDestino(false);
+              }}
+              className="mx-2.5 mt-2 bg-amber-950/90 border-2 border-amber-400/80 rounded-2xl p-2 flex items-center gap-2 shrink-0"
+            >
+              <Star className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
+              <input
+                type="text"
+                value={nomeAtalhoDestino}
+                onChange={(e) => setNomeAtalhoDestino(e.target.value)}
+                placeholder="Nome do atalho (ex: Casa, Trabalho...)"
+                className="flex-1 min-w-0 !min-h-[38px] !py-1.5 !px-2.5 !text-xs rounded-xl"
+              />
+              <button
+                type="submit"
+                className="h-9 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shrink-0"
+              >
+                Criar Atalho
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalSalvarAtalhoDestino(false)}
+                className="h-9 px-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold shrink-0"
+              >
+                ✕
+              </button>
+            </form>
+          )}
 
           {/* Barra de Progresso Visual da Viagem */}
           {emNavegacao && rotaSelecionada && (
@@ -3125,7 +4809,7 @@ export default function App() {
           })()}
 
           {modoConducaoLivre ? (
-            <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
+            <div className="p-2.5 flex-1 flex flex-col gap-2.5 overflow-y-auto touch-pan-y">
               {/* Cartão Principal da Estrada Atual + Botão Ecrã Preto */}
               <div
                 className="bg-gradient-to-r from-amber-950/90 to-slate-800 border-2 border-amber-400/60 rounded-2xl p-2.5 space-y-1.5"
@@ -3259,7 +4943,7 @@ export default function App() {
               </div>
             </div>
           ) : emNavegacao && rotaSelecionada ? (
-            <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
+            <div className="p-2.5 flex-1 flex flex-col gap-2.5 overflow-y-auto touch-pan-y">
               <div
                 className="bg-gradient-to-r from-sky-900/90 to-slate-800 border-2 border-sky-400/60 rounded-2xl p-2.5 space-y-2"
               >
@@ -3269,6 +4953,7 @@ export default function App() {
                       tipoManobra={passoAtual?.tipoManobra}
                       modificador={passoAtual?.modificador}
                       saidaRotunda={passoAtual?.saidaRotunda}
+                        anguloSaidaRotunda={passoAtual?.anguloSaidaRotunda}
                       className="w-10 h-10 text-sky-300"
                     />
                   </div>
@@ -3321,6 +5006,7 @@ export default function App() {
                           tipoManobra={proximoPasso.tipoManobra}
                           modificador={proximoPasso.modificador}
                           saidaRotunda={proximoPasso.saidaRotunda}
+                        anguloSaidaRotunda={proximoPasso.anguloSaidaRotunda}
                           className="w-4 h-4 text-amber-400"
                         />
                       </div>
@@ -3372,28 +5058,77 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Ações Rápidas Glove-Friendly: Gasolina, Café e Marcar Radar */}
-              <div className="grid grid-cols-3 gap-1.5">
+              {/* Indicador em Tempo Real de Inclinação da Mota (Lean Angle) + Tara 0° */}
+              <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Inclinação:
+                  </span>
+                  <span className="text-xs font-black text-amber-300">
+                    {Math.abs(inclinacaoMotaGraus)}°{' '}
+                    {inclinacaoMotaGraus < -1 ? 'ESQ' : inclinacaoMotaGraus > 1 ? 'DIR' : '0°'}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400 truncate">
+                    (Máx {maxInclinacaoSessao.esq}°E / {maxInclinacaoSessao.dir}°D)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void ativarBussolaDispositivo();
+                    calibrarZeroInclinacao();
+                  }}
+                  title="Definir posição atual da mota como 0°"
+                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-sky-300 shrink-0"
+                >
+                  Zero 0°
+                </button>
+              </div>
+
+              {/* Ações Rápidas Glove-Friendly: Gasolina, Café, +Radar e Silenciar Alertas */}
+              <div className="grid grid-cols-4 gap-1.5">
                 <button
                   onClick={() => handleAbrirParagensRota('combustivel')}
-                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[42px]"
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[48px]"
                 >
-                  <Fuel className="w-3.5 h-3.5" />
-                  <span>Gasolina</span>
+                  <Fuel className="w-3.5 h-3.5 shrink-0" />
+                  <span>Posto</span>
                 </button>
                 <button
                   onClick={() => handleAbrirParagensRota('cafe')}
-                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[42px]"
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[48px]"
                 >
-                  <Coffee className="w-3.5 h-3.5" />
+                  <Coffee className="w-3.5 h-3.5 shrink-0" />
                   <span>Café</span>
                 </button>
                 <button
                   onClick={handleMarcarRadarPessoal}
-                  className="bg-purple-950/80 hover:bg-purple-900 border border-purple-500/70 text-purple-200 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[42px]"
+                  className="bg-purple-950/80 hover:bg-purple-900 border border-purple-500/70 text-purple-200 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[48px]"
                 >
-                  <Camera className="w-3.5 h-3.5" />
+                  <Camera className="w-3.5 h-3.5 shrink-0" />
                   <span>+Radar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={alternarSilenciarAlertas}
+                  title={vozAtiva ? 'Silenciar alertas sonoros' : 'Ativar alertas sonoros'}
+                  className={`border font-black text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[48px] transition-colors ${
+                    !vozAtiva
+                      ? 'bg-rose-600 border-rose-300 text-white shadow-md'
+                      : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-emerald-300'
+                  }`}
+                >
+                  {vozAtiva ? (
+                    <>
+                      <Volume2 className="w-4 h-4 shrink-0" />
+                      <span>Voz</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="w-4 h-4 shrink-0" />
+                      <span>Mudo</span>
+                    </>
+                  )}
                 </button>
               </div>
 
@@ -3494,6 +5229,7 @@ export default function App() {
                 onChangeModo={(m) => {
                   setRotaManualId(null);
                   setModoAtivo(m);
+                  setRecenterTrigger((c) => c + 1);
                 }}
                 decisaoIA={decisaoIA}
                 carregandoIA={carregandoIA}
@@ -3519,7 +5255,7 @@ export default function App() {
               <div className="text-sm font-extrabold text-white">
                 {carregandoRotas
                   ? 'A calcular curvas, radares PT/ES, pontos negros e clima...'
-                  : 'Toca em qualquer ponto do mapa para marcar o destino'}
+                  : 'Toca ou mantém 1s num ponto do mapa para marcar destino (inclusive fora de estrada)'}
               </div>
             </div>
           )}
@@ -3603,117 +5339,588 @@ export default function App() {
             return unicos;
           })()}
           mostrarTransito={alertasTransitoAtivos && Boolean(tomtomKey.trim())}
+          tomtomApiKey={tomtomKey}
           onSelectRota={(id) => setRotaManualId(id)}
-          layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}`}
+          layoutTrigger={`${soMapaExpandido}-${emNavegacao}-${rotas.length}-${recenterTrigger}-${perspetivaMapa}`}
           modoClaro={mapaClaro}
+          estiloMapa={estiloMapa}
+          perspetivaMapa={perspetivaMapa}
           mostrarPontosNegros={alertasPontosNegrosAtivos}
           mostrarRadares={alertasRadaresAtivos}
-          seguirMoto={(emNavegacao || modoConducaoLivre) && seguirMotoNoMapa}
+          seguirMoto={seguirMotoNoMapa}
           onUserDragMap={() => setSeguirMotoNoMapa(false)}
+          offlineMapVersion={offlineMapVersion}
+          soMapaExpandido={soMapaExpandido}
+          modo3D={mapaModo3D}
+          corRotaFluorescente={corRotaFluorescente}
+          rotaComCongestionamento={Boolean(
+            rotaSelecionada &&
+              (rotaSelecionada.nivelTransito === 'lento' ||
+                rotaSelecionada.nivelTransito === 'parado' ||
+                rotaSelecionada.atrasoTransitoMin >= 5 ||
+                (incidenteProximo &&
+                  (incidenteProximo.incidente.tipo === 'engarrafamento' ||
+                    incidenteProximo.incidente.tipo === 'corte_estrada' ||
+                    incidenteProximo.incidente.tipo === 'acidente')))
+          )}
+          manobraFocada={manobraFocadaMapa}
+          pontoLongPressPendente={pontoLongPress}
           onMapClick={(lat, lng) => {
-            if (!modoConducaoLivre && (marcarNoMapaAtivo || !destino)) {
-              iniciarTrajetoParaDestino({
-                nome: `Ponto no Mapa (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-                lat,
-                lng,
-              });
+            if (!modoConducaoLivre && !destino) {
+              setPontoLongPress({ lat, lng });
+              setNomePontoLongPress(`Ponto no Mapa (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
             }
+          }}
+          onMapLongPress={(lat, lng) => {
+            setPontoLongPress({ lat, lng });
+            setNomePontoLongPress(`Ponto Carta (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
           }}
         />
 
-        <div className="absolute top-3 right-3 z-[1000] flex items-center gap-1.5 sm:gap-2">
-          <button
-            onClick={() => { void ativarBussolaDispositivo(); setModoHeadingUp(!modoHeadingUp); }}
-            title={modoHeadingUp ? 'Orientação: Sentido da Marcha (Heading-Up)' : 'Orientação: Norte Fixo'}
-            className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
-              modoHeadingUp
-                ? 'border-sky-400 text-sky-300'
-                : 'border-slate-600 text-slate-400'
-            }`}
-          >
-            <Compass className="w-5 h-5" />
-          </button>
+        {/* HUD GPS estilo navegação dedicada quando em modo "Só Mapa" (inspirado nas imagens de referência) */}
+        {soMapaExpandido && (
+          <>
+            {/* Cartão Superior Esquerdo de Manobra (compacto em horizontal para maximizar a área de mapa visível) */}
+            <div className="absolute safe-top-hud left-2.5 right-16 landscape:right-auto landscape:w-[235px] sm:landscape:w-[265px] z-[1050] rounded-2xl overflow-hidden shadow-2xl border border-slate-700/80 pointer-events-auto">
+              <div className="bg-[#182c42]/95 backdrop-blur-md text-white px-3 py-2 flex items-center gap-2.5">
+                <div className="flex flex-col items-center justify-center shrink-0 min-w-[48px]">
+                  {emNavegacao && rotaSelecionada ? (
+                    <>
+                      <ManeuverArrow
+                        tipoManobra={passoAtual?.tipoManobra}
+                        modificador={passoAtual?.modificador}
+                        saidaRotunda={passoAtual?.saidaRotunda}
+                        anguloSaidaRotunda={passoAtual?.anguloSaidaRotunda}
+                        className="w-8 h-8 text-white"
+                      />
+                      <span className="text-sm font-black tracking-tight text-sky-300 leading-none mt-0.5">
+                        {passoAtual ? distanciaExibidaTexto : 'Agora'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Navigation className="w-7 h-7 text-sky-300" />
+                      <span className="text-[10px] font-black uppercase text-sky-200 mt-0.5">
+                        Livre
+                      </span>
+                    </>
+                  )}
+                </div>
 
-          <button
-            onClick={() => setAlertasRadaresAtivos(!alertasRadaresAtivos)}
-            title="Mostrar/Ocultar Radares PT/ES"
-            className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
-              alertasRadaresAtivos
-                ? 'border-amber-500 text-amber-400'
-                : 'border-slate-600 text-slate-400'
-            }`}
-          >
-            <Camera className="w-5 h-5" />
-          </button>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm sm:text-base font-black text-white leading-tight line-clamp-2">
+                    {emNavegacao && rotaSelecionada
+                      ? passoAtual?.instrucao || 'Seguir o trajeto'
+                      : infoViaLivre?.nomeVia || 'Condução Livre'}
+                  </div>
+                  {etiquetaSaidaRotunda && emNavegacao && (
+                    <span className="inline-block mt-1 bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded">
+                      {etiquetaSaidaRotunda}
+                    </span>
+                  )}
+                </div>
+              </div>
 
-          <button
-            onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
-            title="Mostrar/Ocultar Pontos Negros ANSR"
-            className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
-              alertasPontosNegrosAtivos
-                ? 'border-rose-500 text-rose-400'
-                : 'border-slate-600 text-slate-400'
-            }`}
-          >
-            <ShieldAlert className="w-5 h-5" />
-          </button>
+              {/* Sub-faixa "e a seguir" */}
+              <div className="bg-[#101e2e]/95 text-slate-200 px-3 py-1 flex items-center justify-between gap-1.5 text-[11px] font-bold border-t border-slate-800">
+                <div className="flex items-center gap-1.5 min-w-0 truncate">
+                  {emNavegacao && proximoPasso ? (
+                    <>
+                      <span className="text-slate-400 shrink-0">a seguir</span>
+                      <ManeuverArrow
+                        tipoManobra={proximoPasso.tipoManobra}
+                        modificador={proximoPasso.modificador}
+                        saidaRotunda={proximoPasso.saidaRotunda}
+                        anguloSaidaRotunda={proximoPasso.anguloSaidaRotunda}
+                        className="w-3.5 h-3.5 text-sky-300 shrink-0"
+                      />
+                      <span className="truncate text-white">
+                        {proximoPasso.rua || passoAtual?.rua || rotaSelecionada?.resumo}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="truncate text-slate-300">
+                      {emNavegacao
+                        ? passoAtual?.rua || rotaSelecionada?.resumo
+                        : `${mapaModo3D ? '3D' : '2D'} • Radares & Pontos Negros`}
+                    </span>
+                  )}
+                </div>
+                {emNavegacao && proximoPasso && (
+                  <span className="text-amber-300 font-extrabold text-[10px] shrink-0">
+                    +{formatarDistanciaNatural(proximoPasso.distanciaMetros)}
+                  </span>
+                )}
+              </div>
+            </div>
 
-          {tomtomKey.trim() && (
+            {/* Barra Inferior Compacta estilo Waze (Velocidade + Limite à esquerda, Tempo/Chegada/Km ao centro, Voz + Voltar Cockpit à direita) */}
+            <div className="absolute bottom-0 inset-x-0 z-[1050] bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-3 pt-1.5 safe-bottom-hud flex items-center justify-between gap-2 shadow-[0_-6px_20px_rgba(0,0,0,0.45)]">
+              {/* Esquerda: Velocímetro + Sinal de Limite */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div
+                  className={`px-2.5 py-1 rounded-xl border-2 text-center min-w-[52px] ${
+                    emExcesso
+                      ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                      : 'bg-slate-900 border-slate-700 text-white'
+                  }`}
+                >
+                  <div className="text-base sm:text-lg font-black leading-none">
+                    {velocidadeAtualKmh}
+                  </div>
+                  <div className="text-[8px] font-extrabold uppercase text-slate-400">km/h</div>
+                </div>
+
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white border-[3px] border-rose-600 flex items-center justify-center shadow">
+                  <span className="text-xs sm:text-sm font-black text-slate-950 leading-none">
+                    {limiteVia}
+                  </span>
+                </div>
+              </div>
+
+              {/* Centro: Tempo, Hora Chegada e Distância */}
+              {rotaSelecionada ? (
+                <div className="min-w-0 text-center">
+                  <div className="flex items-baseline justify-center gap-2 leading-none">
+                    <span className="text-sm sm:text-base font-extrabold text-slate-300">
+                      {rotaSelecionada.tempoEstimadoMin} min
+                    </span>
+                    <span className="text-lg sm:text-xl font-black text-white">
+                      {horaChegadaPrevista}
+                    </span>
+                    <span className="text-sm sm:text-base font-extrabold text-slate-300">
+                      {rotaSelecionada.distanciaKm} km
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="min-w-0 text-center truncate">
+                  <div className="text-xs sm:text-sm font-black text-white truncate">
+                    {infoViaLivre?.nomeVia || 'Condução Livre'}
+                  </div>
+                </div>
+              )}
+
+              {/* Direita: Silenciar Alertas (Glove-Friendly) + Encerrar */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={alternarSilenciarAlertas}
+                  title={vozAtiva ? 'Silenciar alertas por voz' : 'Ativar alertas por voz'}
+                  className={`h-11 px-3.5 rounded-2xl border-2 font-black text-xs uppercase flex items-center justify-center gap-1.5 active:scale-95 transition-colors ${
+                    !vozAtiva
+                      ? 'bg-rose-600 border-rose-300 text-white shadow-md'
+                      : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-emerald-300'
+                  }`}
+                >
+                  {vozAtiva ? (
+                    <>
+                      <Volume2 className="w-4 h-4 shrink-0" />
+                      <span>Voz</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="w-4 h-4 shrink-0" />
+                      <span>Silenciado</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSoMapaExpandido(false)}
+                  title="Voltar ao Modo Cockpit"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-800 hover:bg-amber-500 border border-slate-600 text-slate-200 hover:text-slate-950 flex items-center justify-center transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Aba / Gaveta Retrátil de Ferramentas do Mapa (sempre cabe no ecrã e deixa o mapa limpo) */}
+        <div className="absolute safe-top-hud right-2.5 z-[1100] flex flex-col items-end gap-1.5 pointer-events-none">
+          <div className="flex items-center gap-1.5 pointer-events-auto">
+            {!seguirMotoNoMapa && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSeguirMotoNoMapa(true);
+                  setRecenterTrigger((c) => c + 1);
+                  atualizarGPS(true);
+                }}
+                title="Recentrar GPS na Mota"
+                className="h-10 px-3 rounded-xl bg-slate-900/95 border-2 border-emerald-400 text-emerald-300 font-extrabold text-xs flex items-center gap-1.5 shadow-xl animate-pulse"
+              >
+                <LocateFixed className="w-4 h-4" />
+                <span>Seguir</span>
+              </button>
+            )}
+
             <button
+              type="button"
               onClick={() => {
-                const novoEstado = !alertasTransitoAtivos;
-                setAlertasTransitoAtivos(novoEstado);
-                localStorage.setItem('motoatlas_transito_ativo', String(novoEstado));
+                const proximo = !soMapaExpandido;
+                setSoMapaExpandido(proximo);
+                setMenuMapaAberto(false);
+                if (proximo) {
+                  setSeguirMotoNoMapa(true);
+                  setRecenterTrigger((c) => c + 1);
+                }
               }}
-              title="Mostrar/Ocultar Trânsito, Acidentes e Cortes de Estrada (TomTom Live)"
-              className={`h-12 w-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center shadow-xl ${
-                alertasTransitoAtivos
-                  ? 'border-orange-400 text-orange-300'
-                  : 'border-slate-600 text-slate-400'
+              title={soMapaExpandido ? 'Voltar ao Cockpit Dividido' : 'Expandir Mapa a Ecrã Inteiro'}
+              className={`h-10 px-3 rounded-xl bg-slate-900/95 border-2 font-extrabold text-xs flex items-center gap-1.5 shadow-xl transition-colors ${
+                soMapaExpandido
+                  ? 'border-amber-400 text-amber-300'
+                  : 'border-slate-600 hover:border-amber-400/70 text-white'
               }`}
             >
-              <AlertOctagon className="w-5 h-5" />
+              {soMapaExpandido ? (
+                <>
+                  <Minimize2 className="w-4 h-4 text-amber-400" />
+                  <span>Cockpit</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-4 h-4 text-amber-400" />
+                  <span className="hidden xs:inline">Ecrã Cheio</span>
+                </>
+              )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setMenuMapaAberto((prev) => !prev)}
+              title="Abrir/Fechar Opções do Mapa"
+              className={`h-10 px-3 rounded-xl bg-slate-900/95 border-2 font-extrabold text-xs flex items-center gap-1.5 shadow-xl transition-colors ${
+                menuMapaAberto
+                  ? 'border-amber-400 text-amber-300'
+                  : 'border-slate-600 text-white'
+              }`}
+            >
+              {menuMapaAberto ? (
+                <>
+                  <X className="w-4 h-4 text-amber-400" />
+                  <span>Fechar</span>
+                </>
+              ) : (
+                <>
+                  <Layers className="w-4 h-4 text-amber-400" />
+                  <span className="hidden xs:inline">Mapa</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {menuMapaAberto && (
+            <div className="pointer-events-auto w-52 bg-slate-900/95 backdrop-blur-md border-2 border-slate-700 rounded-2xl p-2 shadow-2xl flex flex-col gap-1.5 max-h-[72vh] overflow-y-auto">
+              {/* Alternar Vista: Só Mapa vs Cockpit Dividido */}
+              <button
+                type="button"
+                onClick={() => {
+                  const proximo = !soMapaExpandido;
+                  setSoMapaExpandido(proximo);
+                  setMenuMapaAberto(false);
+                  if (proximo) {
+                    setSeguirMotoNoMapa(true);
+                    setRecenterTrigger((c) => c + 1);
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400/70 text-amber-200 font-extrabold text-xs flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  {soMapaExpandido ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  <span>{soMapaExpandido ? 'Voltar ao Cockpit' : 'Expandir Só Mapa'}</span>
+                </span>
+              </button>
+
+              {/* 4 Vistas do Mapa: 2D / 3D Simples / Bird View / Carta Militar */}
+              <div className="w-full p-1.5 rounded-xl bg-slate-800 border border-slate-700 space-y-1.5">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-extrabold text-slate-300 flex items-center gap-1.5">
+                    <MapIcon className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Vista do Mapa</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-amber-300">
+                    {perspetivaMapa === 'carta_militar'
+                      ? 'Carta Militar'
+                      : perspetivaMapa === 'bird_view'
+                      ? 'Bird View'
+                      : perspetivaMapa === '3d_simples'
+                      ? '3D Simples'
+                      : '2D'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: '2d', label: '2D' },
+                      { id: '3d_simples', label: '3D Simples' },
+                      { id: 'bird_view', label: 'Bird View' },
+                      { id: 'carta_militar', label: 'Carta Militar' },
+                    ] as const
+                  ).map((modo) => (
+                    <button
+                      key={modo.id}
+                      type="button"
+                      onClick={() => {
+                        setPerspetivaMapa(modo.id);
+                        localStorage.setItem('motoatlas_perspetiva_mapa', modo.id);
+                        if (modo.id === 'carta_militar') {
+                          setModoHeadingUp(false);
+                        }
+                      }}
+                      className={`py-1.5 px-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        perspetivaMapa === modo.id
+                          ? modo.id === 'carta_militar'
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-900 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {modo.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Tema Noite / Dia (aplicável a 2D, 3D Simples e Bird View) */}
+              {perspetivaMapa !== 'carta_militar' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const proximo = estiloMapa === 'dia' ? 'noite' : 'dia';
+                    setEstiloMapa(proximo);
+                    localStorage.setItem('motoatlas_estilo_mapa', proximo);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    {estiloMapa === 'dia' ? (
+                      <Sun className="w-4 h-4 text-amber-300" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-sky-300" />
+                    )}
+                    <span>Cores do Mapa</span>
+                  </span>
+                  <span className="text-[11px] font-extrabold text-amber-300">
+                    {estiloMapa === 'dia' ? 'Dia' : 'Noite'}
+                  </span>
+                </button>
+              )}
+
+              {/* Orientação Bússola */}
+              <button
+                type="button"
+                onClick={() => {
+                  void ativarBussolaDispositivo();
+                  setModoHeadingUp(!modoHeadingUp);
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-sky-400" />
+                  <span>Orientação</span>
+                </span>
+                <span className="text-[11px] font-extrabold text-sky-300">
+                  {modoHeadingUp ? 'Marcha' : 'Norte'}
+                </span>
+              </button>
+
+              {/* Radares PT/ES */}
+              <button
+                type="button"
+                onClick={() => setAlertasRadaresAtivos(!alertasRadaresAtivos)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-amber-400" />
+                  <span>Radares PT/ES</span>
+                </span>
+                <span className={`text-[11px] font-extrabold ${alertasRadaresAtivos ? 'text-emerald-400' : 'text-slate-500'}`}>
+                  {alertasRadaresAtivos ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              {/* Pontos Negros ANSR */}
+              <button
+                type="button"
+                onClick={() => setAlertasPontosNegrosAtivos(!alertasPontosNegrosAtivos)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-rose-400" />
+                  <span>Pontos Negros</span>
+                </span>
+                <span className={`text-[11px] font-extrabold ${alertasPontosNegrosAtivos ? 'text-emerald-400' : 'text-slate-500'}`}>
+                  {alertasPontosNegrosAtivos ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              {/* Trânsito TomTom Live (se configurado) */}
+              {tomtomKey.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const novoEstado = !alertasTransitoAtivos;
+                    setAlertasTransitoAtivos(novoEstado);
+                    localStorage.setItem('motoatlas_transito_ativo', String(novoEstado));
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertOctagon className="w-4 h-4 text-orange-400" />
+                    <span>Trânsito nas Vias</span>
+                  </span>
+                  <span className={`text-[11px] font-extrabold ${alertasTransitoAtivos ? 'text-emerald-400' : 'text-slate-500'}`}>
+                    {alertasTransitoAtivos ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
+
+              {/* Recentrar na Mota */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSeguirMotoNoMapa(true);
+                  setRecenterTrigger((c) => c + 1);
+                  atualizarGPS(true);
+                  setMenuMapaAberto(false);
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/60 text-emerald-300 font-extrabold text-xs flex items-center gap-2"
+              >
+                <LocateFixed className="w-4 h-4" />
+                <span>Recentrar na Mota</span>
+              </button>
+
+              {/* Terminar Viagem / Condução Livre */}
+              {(emNavegacao || modoConducaoLivre) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.speechSynthesis?.cancel();
+                    finalizarEGuardarTelemetria();
+                    setEmNavegacao(false);
+                    setModoConducaoLivre(false);
+                    setSoMapaExpandido(false);
+                    setMenuMapaAberto(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-rose-600/25 border border-rose-500/70 text-rose-200 font-extrabold text-xs flex items-center gap-2"
+                >
+                  <Power className="w-4 h-4" />
+                  <span>Terminar & Guardar GPX</span>
+                </button>
+              )}
+            </div>
           )}
-
-          <button
-            onClick={() => setMapaClaro(!mapaClaro)}
-            title="Alternar Mapa Dia / Noite"
-            className="h-12 w-12 rounded-2xl bg-slate-900/95 border-2 border-slate-600 text-amber-300 flex items-center justify-center shadow-xl"
-          >
-            {mapaClaro ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
-          </button>
-
-          <button
-            onClick={() => atualizarGPS(false)}
-            title="Recentrar GPS na Mota"
-            className={`h-12 rounded-2xl bg-slate-900/95 border-2 flex items-center justify-center gap-1.5 shadow-xl ${
-              (emNavegacao || modoConducaoLivre) && !seguirMotoNoMapa
-                ? 'px-3.5 border-emerald-400 text-emerald-300 font-extrabold text-xs animate-pulse'
-                : 'w-12 border-slate-600 text-emerald-400'
-            }`}
-          >
-            <LocateFixed className="w-5 h-5" />
-            {(emNavegacao || modoConducaoLivre) && !seguirMotoNoMapa && <span>Recentrar</span>}
-          </button>
-
-          <button
-            onClick={() => setSoMapaExpandido(!soMapaExpandido)}
-            className="h-12 px-3.5 sm:px-4 rounded-2xl bg-slate-900/95 border-2 border-amber-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-2 shadow-xl"
-          >
-            {soMapaExpandido ? (
-              <>
-                <Minimize2 className="w-4 h-4 text-amber-400" />
-                <span>Cockpit</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-4 h-4 text-amber-400" />
-                <span>Só Mapa</span>
-              </>
-            )}
-          </button>
         </div>
+        {/* Cartão Tático de Ponto Marcado por Toque Longo (1s) — suporta pontos fora de estrada */}
+        {pontoLongPress && (
+          <div className="absolute bottom-3 left-2.5 right-2.5 sm:left-auto sm:right-3 sm:w-[390px] z-[1250] bg-slate-900/95 backdrop-blur-md border-2 border-orange-500 rounded-2xl p-3 shadow-2xl space-y-2.5 pointer-events-auto">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded-md bg-orange-500/20 border border-orange-400 text-[10px] font-black uppercase text-orange-300">
+                    Ponto Exato / Off-Road
+                  </span>
+                  {posicaoGpsAtual && (
+                    <span className="text-[11px] font-extrabold text-sky-300">
+                      {formatarDistanciaNatural(
+                        calcularDistanciaMetros(
+                          posicaoGpsAtual.lat,
+                          posicaoGpsAtual.lng,
+                          pontoLongPress.lat,
+                          pontoLongPress.lng
+                        )
+                      )}{' '}
+                      •{' '}
+                      {Math.round(
+                        calcularBearingGraus(
+                          posicaoGpsAtual.lat,
+                          posicaoGpsAtual.lng,
+                          pontoLongPress.lat,
+                          pontoLongPress.lng
+                        )
+                      )}
+                      °
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] font-mono text-slate-300 mt-1">
+                  GPS: {pontoLongPress.lat.toFixed(6)}, {pontoLongPress.lng.toFixed(6)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPontoLongPress(null)}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0"
+                aria-label="Fechar ponto selecionado"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                value={nomePontoLongPress}
+                onChange={(e) => setNomePontoLongPress(e.target.value)}
+                placeholder="Nome do ponto (ex: Miradouro, Trilho...)"
+                className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-bold text-white focus:border-orange-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const nomeFinal =
+                    nomePontoLongPress.trim() ||
+                    `Ponto Carta (${pontoLongPress.lat.toFixed(4)}, ${pontoLongPress.lng.toFixed(4)})`;
+                  const novoLocal: LocalPonto = {
+                    nome: nomeFinal,
+                    subtitulo: `Off-Road • ${pontoLongPress.lat.toFixed(5)}, ${pontoLongPress.lng.toFixed(5)}`,
+                    lat: pontoLongPress.lat,
+                    lng: pontoLongPress.lng,
+                    categoria: 'Carta / Off-Road',
+                    offRoad: true,
+                  };
+                  setLocaisSalvos((prev) => [
+                    novoLocal,
+                    ...prev.filter((l) => l.nome !== nomeFinal),
+                  ]);
+                  setPontoLongPress(null);
+                }}
+                className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-extrabold text-xs flex items-center justify-center gap-1.5"
+              >
+                <span>★ Guardar Local</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nomeFinal =
+                    nomePontoLongPress.trim() ||
+                    `Ponto Carta (${pontoLongPress.lat.toFixed(4)}, ${pontoLongPress.lng.toFixed(4)})`;
+                  setModoConducaoLivre(false);
+                  iniciarTrajetoParaDestino({
+                    nome: nomeFinal,
+                    subtitulo: `Coordenadas exatas: ${pontoLongPress.lat.toFixed(5)}, ${pontoLongPress.lng.toFixed(5)}`,
+                    lat: pontoLongPress.lat,
+                    lng: pontoLongPress.lng,
+                    offRoad: true,
+                  });
+                  setPontoLongPress(null);
+                }}
+                className="py-2.5 px-3 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-lg"
+              >
+                <Navigation className="w-4 h-4" />
+                <span>Ir para Ponto</span>
+              </button>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );
