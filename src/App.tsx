@@ -368,16 +368,6 @@ export default function App() {
   const velocidadeAtualRef = useRef<number>(0);
   const bussolaAutorizadaRef = useRef<boolean>(false);
   const [altitudeGpsMetros, setAltitudeGpsMetros] = useState<number | null>(null);
-  const [inclinacaoMotaGraus, setInclinacaoMotaGraus] = useState<number>(0);
-  const [taraInclinacaoGraus, setTaraInclinacaoGraus] = useState<number>(() =>
-    Number(localStorage.getItem('motoatlas_tara_inclinacao') || 0)
-  );
-  const [maxInclinacaoSessao, setMaxInclinacaoSessao] = useState<{ esq: number; dir: number }>({
-    esq: 0,
-    dir: 0,
-  });
-  const inclinacaoBrutaRef = useRef<number>(0);
-  const inclinacaoAtualRef = useRef<number>(0);
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
@@ -1037,60 +1027,17 @@ export default function App() {
     }
   };
 
-  const calibrarZeroInclinacao = useCallback(() => {
-    const novaTara = inclinacaoBrutaRef.current;
-    setTaraInclinacaoGraus(novaTara);
-    localStorage.setItem('motoatlas_tara_inclinacao', String(novaTara));
-    inclinacaoAtualRef.current = 0;
-    setInclinacaoMotaGraus(0);
-    setMaxInclinacaoSessao({ esq: 0, dir: 0 });
-  }, []);
-
   useEffect(() => {
     if (appEncerrada) return;
     let ultimoUpdateBussolaMs = 0;
 
     const handleOrientation = (event: DeviceOrientationEvent) => {
+      // Acima de 8 km/h prevalece o rumo GPS para estabilidade total com o motor ligado
+      if (velocidadeAtualRef.current >= 8) return;
+
       const now = performance.now();
       if (now - ultimoUpdateBussolaMs < 32) return; // ~30 Hz de leitura de sensor
       ultimoUpdateBussolaMs = now;
-
-      const screenAngle =
-        (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
-
-      // 1. Medição do ângulo de inclinação lateral (Lean Angle) a qualquer velocidade
-      if (typeof event.gamma === 'number' && typeof event.beta === 'number') {
-        let rollBruto = 0;
-        if (screenAngle === 90) {
-          rollBruto = -event.beta;
-        } else if (screenAngle === 270 || screenAngle === -90) {
-          rollBruto = event.beta;
-        } else {
-          rollBruto = event.gamma;
-        }
-
-        if (Number.isFinite(rollBruto)) {
-          inclinacaoBrutaRef.current = rollBruto;
-          const calibrado = Math.max(-65, Math.min(65, rollBruto - taraInclinacaoGraus));
-          const suavizado = inclinacaoAtualRef.current * 0.72 + calibrado * 0.28;
-          const arredondado = Math.round(suavizado);
-          inclinacaoAtualRef.current = suavizado;
-          setInclinacaoMotaGraus(arredondado);
-
-          if (arredondado < -2) {
-            setMaxInclinacaoSessao((prev) =>
-              Math.abs(arredondado) > prev.esq ? { ...prev, esq: Math.abs(arredondado) } : prev
-            );
-          } else if (arredondado > 2) {
-            setMaxInclinacaoSessao((prev) =>
-              arredondado > prev.dir ? { ...prev, dir: arredondado } : prev
-            );
-          }
-        }
-      }
-
-      // 2. Bússola inercial: acima de 8 km/h prevalece o rumo GPS para estabilidade total
-      if (velocidadeAtualRef.current >= 8) return;
 
       const evAny = event as any;
       let headingDeg: number | null = null;
@@ -1102,6 +1049,9 @@ export default function App() {
       }
 
       if (headingDeg !== null && Number.isFinite(headingDeg)) {
+        // Compensar orientação do ecrã (Portrait vs Landscape no suporte da mota)
+        const screenAngle =
+          (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
         const ajustado = (headingDeg + screenAngle + 360) % 360;
         setHeadingGpsGraus(Math.round(ajustado));
       }
@@ -1113,7 +1063,7 @@ export default function App() {
       window.removeEventListener('deviceorientationabsolute' as any, handleOrientation, true);
       window.removeEventListener('deviceorientation', handleOrientation, true);
     };
-  }, [appEncerrada, taraInclinacaoGraus]);
+  }, [appEncerrada]);
 
   // Monitorização contínua GPS + Heading + Altitude + Odómetro + Blackbox
   useEffect(() => {
@@ -1191,14 +1141,13 @@ export default function App() {
             : 0;
         setVelocidadeAtualKmh(velKmh);
 
-        // Registar ponto na Blackbox se em navegação (inclui velocidade e ângulo de inclinação)
+        // Registar ponto na Blackbox se em navegação
         if (emNavegacao || modoConducaoLivre) {
           pontosGravacaoRef.current.push({
             lat: coords.lat,
             lng: coords.lng,
             alt: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : null,
             speedKmh: velKmh,
-            leanDeg: Math.round(inclinacaoAtualRef.current),
             timestampISO: new Date().toISOString(),
           });
         }
@@ -1992,16 +1941,9 @@ export default function App() {
           </div>
 
           <div className={`grid grid-cols-1 ${destinoViagem ? 'landscape:grid-cols-2' : ''} gap-2`}>
-            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl landscape:rounded-xl px-3 py-2 landscape:py-1.5 flex items-center justify-between gap-2 text-xs landscape:text-[11px] text-slate-300">
-              <span>
-                GPS: <strong className="text-white">{viagem.pontos.length}</strong>
-                {((viagem.inclinacaoMaxEsqGraus || 0) > 0 || (viagem.inclinacaoMaxDirGraus || 0) > 0) && (
-                  <span className="ml-2 text-amber-300 font-extrabold">
-                    • Incl. {viagem.inclinacaoMaxEsqGraus || 0}°E/{viagem.inclinacaoMaxDirGraus || 0}°D
-                  </span>
-                )}
-              </span>
-              <span className="text-emerald-400 font-bold shrink-0">✓ Diário</span>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl landscape:rounded-xl px-3 py-2 landscape:py-1.5 flex items-center justify-between text-xs landscape:text-[11px] text-slate-300">
+              <span>Pontos GPS: <strong className="text-white">{viagem.pontos.length}</strong></span>
+              <span className="text-emerald-400 font-bold">✓ Diário de Bordo</span>
             </div>
 
             {destinoViagem && (
@@ -3121,35 +3063,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Sensor de Inclinação da Mota (Lean Angle) & Calibração 0° */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-extrabold text-slate-200 block">
-                      Inclinação da Mota (Lean Angle) • Gravado no GPX
-                    </label>
-                    <span className="text-xs font-black text-amber-300">
-                      {Math.abs(inclinacaoMotaGraus)}°{' '}
-                      {inclinacaoMotaGraus < -1 ? 'Esq' : inclinacaoMotaGraus > 1 ? 'Dir' : 'Centro'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2">
-                    <div className="text-[11px] text-slate-300 leading-tight">
-                      Máx sessão: <strong className="text-sky-300">{maxInclinacaoSessao.esq}° Esq</strong> /{' '}
-                      <strong className="text-amber-300">{maxInclinacaoSessao.dir}° Dir</strong>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void ativarBussolaDispositivo();
-                        calibrarZeroInclinacao();
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] shrink-0 active:scale-95"
-                    >
-                      Calibrar 0° (Mota Direita)
-                    </button>
-                  </div>
-                </div>
-
                 {/* Cor Fluorescente da Rota no Mapa */}
                 <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
                   <div className="flex items-center justify-between gap-2">
@@ -3709,7 +3622,7 @@ export default function App() {
                 type="submit"
                 className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 min-h-[48px] shadow-lg"
               >
-                Guardar (v2.6.4)
+                Guardar (v2.6.3)
               </button>
             </div>
           </div>
@@ -3833,7 +3746,7 @@ export default function App() {
                   type="submit"
                   className="py-2.5 px-3 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg"
                 >
-                  Guardar (v2.6.4)
+                  Guardar (v2.6.3)
                 </button>
               </div>
             </div>
@@ -5056,33 +4969,6 @@ export default function App() {
                     {radarProximo ? 'Radar' : `Limite (+${excessoVelocidade})`}
                   </span>
                 </div>
-              </div>
-
-              {/* Indicador em Tempo Real de Inclinação da Mota (Lean Angle) + Tara 0° */}
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Inclinação:
-                  </span>
-                  <span className="text-xs font-black text-amber-300">
-                    {Math.abs(inclinacaoMotaGraus)}°{' '}
-                    {inclinacaoMotaGraus < -1 ? 'ESQ' : inclinacaoMotaGraus > 1 ? 'DIR' : '0°'}
-                  </span>
-                  <span className="text-[10px] font-bold text-slate-400 truncate">
-                    (Máx {maxInclinacaoSessao.esq}°E / {maxInclinacaoSessao.dir}°D)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void ativarBussolaDispositivo();
-                    calibrarZeroInclinacao();
-                  }}
-                  title="Definir posição atual da mota como 0°"
-                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-sky-300 shrink-0"
-                >
-                  Zero 0°
-                </button>
               </div>
 
               {/* Ações Rápidas Glove-Friendly: Gasolina, Café, +Radar e Silenciar Alertas */}
