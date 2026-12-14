@@ -368,6 +368,16 @@ export default function App() {
   const velocidadeAtualRef = useRef<number>(0);
   const bussolaAutorizadaRef = useRef<boolean>(false);
   const [altitudeGpsMetros, setAltitudeGpsMetros] = useState<number | null>(null);
+  const [inclinacaoMotaGraus, setInclinacaoMotaGraus] = useState<number>(0);
+  const [taraInclinacaoGraus, setTaraInclinacaoGraus] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_tara_inclinacao') || 0)
+  );
+  const [maxInclinacaoSessao, setMaxInclinacaoSessao] = useState<{ esq: number; dir: number }>({
+    esq: 0,
+    dir: 0,
+  });
+  const inclinacaoBrutaRef = useRef<number>(0);
+  const inclinacaoAtualRef = useRef<number>(0);
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
@@ -1027,17 +1037,60 @@ export default function App() {
     }
   };
 
+  const calibrarZeroInclinacao = useCallback(() => {
+    const novaTara = inclinacaoBrutaRef.current;
+    setTaraInclinacaoGraus(novaTara);
+    localStorage.setItem('motoatlas_tara_inclinacao', String(novaTara));
+    inclinacaoAtualRef.current = 0;
+    setInclinacaoMotaGraus(0);
+    setMaxInclinacaoSessao({ esq: 0, dir: 0 });
+  }, []);
+
   useEffect(() => {
     if (appEncerrada) return;
     let ultimoUpdateBussolaMs = 0;
 
     const handleOrientation = (event: DeviceOrientationEvent) => {
-      // Acima de 8 km/h prevalece o rumo GPS para estabilidade total com o motor ligado
-      if (velocidadeAtualRef.current >= 8) return;
-
       const now = performance.now();
       if (now - ultimoUpdateBussolaMs < 32) return; // ~30 Hz de leitura de sensor
       ultimoUpdateBussolaMs = now;
+
+      const screenAngle =
+        (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
+
+      // 1. Medição do ângulo de inclinação lateral (Lean Angle) a qualquer velocidade
+      if (typeof event.gamma === 'number' && typeof event.beta === 'number') {
+        let rollBruto = 0;
+        if (screenAngle === 90) {
+          rollBruto = -event.beta;
+        } else if (screenAngle === 270 || screenAngle === -90) {
+          rollBruto = event.beta;
+        } else {
+          rollBruto = event.gamma;
+        }
+
+        if (Number.isFinite(rollBruto)) {
+          inclinacaoBrutaRef.current = rollBruto;
+          const calibrado = Math.max(-65, Math.min(65, rollBruto - taraInclinacaoGraus));
+          const suavizado = inclinacaoAtualRef.current * 0.72 + calibrado * 0.28;
+          const arredondado = Math.round(suavizado);
+          inclinacaoAtualRef.current = suavizado;
+          setInclinacaoMotaGraus(arredondado);
+
+          if (arredondado < -2) {
+            setMaxInclinacaoSessao((prev) =>
+              Math.abs(arredondado) > prev.esq ? { ...prev, esq: Math.abs(arredondado) } : prev
+            );
+          } else if (arredondado > 2) {
+            setMaxInclinacaoSessao((prev) =>
+              arredondado > prev.dir ? { ...prev, dir: arredondado } : prev
+            );
+          }
+        }
+      }
+
+      // 2. Bússola inercial: acima de 8 km/h prevalece o rumo GPS para estabilidade total
+      if (velocidadeAtualRef.current >= 8) return;
 
       const evAny = event as any;
       let headingDeg: number | null = null;
@@ -1049,9 +1102,6 @@ export default function App() {
       }
 
       if (headingDeg !== null && Number.isFinite(headingDeg)) {
-        // Compensar orientação do ecrã (Portrait vs Landscape no suporte da mota)
-        const screenAngle =
-          (window.screen?.orientation?.angle ?? (window as any).orientation ?? 0) as number;
         const ajustado = (headingDeg + screenAngle + 360) % 360;
         setHeadingGpsGraus(Math.round(ajustado));
       }
@@ -1063,7 +1113,7 @@ export default function App() {
       window.removeEventListener('deviceorientationabsolute' as any, handleOrientation, true);
       window.removeEventListener('deviceorientation', handleOrientation, true);
     };
-  }, [appEncerrada]);
+  }, [appEncerrada, taraInclinacaoGraus]);
 
   // Monitorização contínua GPS + Heading + Altitude + Odómetro + Blackbox
   useEffect(() => {
@@ -1141,13 +1191,14 @@ export default function App() {
             : 0;
         setVelocidadeAtualKmh(velKmh);
 
-        // Registar ponto na Blackbox se em navegação
+        // Registar ponto na Blackbox se em navegação (inclui velocidade e ângulo de inclinação)
         if (emNavegacao || modoConducaoLivre) {
           pontosGravacaoRef.current.push({
             lat: coords.lat,
             lng: coords.lng,
             alt: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : null,
             speedKmh: velKmh,
+            leanDeg: Math.round(inclinacaoAtualRef.current),
             timestampISO: new Date().toISOString(),
           });
         }
@@ -1214,10 +1265,13 @@ export default function App() {
     return viagem && viagem.distanciaKm > 1 ? viagem : null;
   };
 
+  const [ultimoRadarMarcadoId, setUltimoRadarMarcadoId] = useState<string | null>(null);
+
   const handleMarcarRadarPessoal = () => {
     if (!posicaoGpsAtual) return;
+    const novoId = `pessoal-${Date.now()}`;
     const novoRadar: RadarSINCRO = {
-      id: `pessoal-${Date.now()}`,
+      id: novoId,
       via: 'Alerta Marcado',
       local: `Ponto Guardado (${posicaoGpsAtual.lat.toFixed(4)}, ${posicaoGpsAtual.lng.toFixed(4)})`,
       tipo: 'pessoal',
@@ -1227,7 +1281,27 @@ export default function App() {
       raioAlertaMetros: 550,
     };
     setRadaresPessoais((prev) => [novoRadar, ...prev]);
+    setUltimoRadarMarcadoId(novoId);
     falarTexto(`Radar ou ponto de atenção gravado nesta posição com limite ${limiteVia}.`);
+  };
+
+  const handleRemoverRadarPessoal = useCallback((idRemover: string) => {
+    setRadaresPessoais((prev) => prev.filter((r) => r.id !== idRemover));
+    setUltimoRadarMarcadoId((prevId) => (prevId === idRemover ? null : prevId));
+    setRadarProximo((prevProx) =>
+      prevProx && prevProx.radar.id === idRemover ? null : prevProx
+    );
+    falarTexto('Ponto de atenção removido.');
+  }, [falarTexto]);
+
+  const handleDesfazerUltimoRadarPessoal = () => {
+    if (ultimoRadarMarcadoId) {
+      handleRemoverRadarPessoal(ultimoRadarMarcadoId);
+      return;
+    }
+    if (radaresPessoais.length > 0) {
+      handleRemoverRadarPessoal(radaresPessoais[0].id);
+    }
   };
 
   const concluirEncerramentoApp = async () => {
@@ -1941,9 +2015,16 @@ export default function App() {
           </div>
 
           <div className={`grid grid-cols-1 ${destinoViagem ? 'landscape:grid-cols-2' : ''} gap-2`}>
-            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl landscape:rounded-xl px-3 py-2 landscape:py-1.5 flex items-center justify-between text-xs landscape:text-[11px] text-slate-300">
-              <span>Pontos GPS: <strong className="text-white">{viagem.pontos.length}</strong></span>
-              <span className="text-emerald-400 font-bold">✓ Diário de Bordo</span>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl landscape:rounded-xl px-3 py-2 landscape:py-1.5 flex items-center justify-between gap-2 text-xs landscape:text-[11px] text-slate-300">
+              <span>
+                GPS: <strong className="text-white">{viagem.pontos.length}</strong>
+                {((viagem.inclinacaoMaxEsqGraus || 0) > 0 || (viagem.inclinacaoMaxDirGraus || 0) > 0) && (
+                  <span className="ml-2 text-amber-300 font-extrabold">
+                    • Incl. {viagem.inclinacaoMaxEsqGraus || 0}°E/{viagem.inclinacaoMaxDirGraus || 0}°D
+                  </span>
+                )}
+              </span>
+              <span className="text-emerald-400 font-bold shrink-0">✓ Diário</span>
             </div>
 
             {destinoViagem && (
@@ -3063,6 +3144,35 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Sensor de Inclinação da Mota (Lean Angle) & Calibração 0° */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-slate-200 block">
+                      Inclinação da Mota (Lean Angle) • Gravado no GPX
+                    </label>
+                    <span className="text-xs font-black text-amber-300">
+                      {Math.abs(inclinacaoMotaGraus)}°{' '}
+                      {inclinacaoMotaGraus < -1 ? 'Esq' : inclinacaoMotaGraus > 1 ? 'Dir' : 'Centro'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[11px] text-slate-300 leading-tight">
+                      Máx sessão: <strong className="text-sky-300">{maxInclinacaoSessao.esq}° Esq</strong> /{' '}
+                      <strong className="text-amber-300">{maxInclinacaoSessao.dir}° Dir</strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void ativarBussolaDispositivo();
+                        calibrarZeroInclinacao();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] shrink-0 active:scale-95"
+                    >
+                      Calibrar 0° (Mota Direita)
+                    </button>
+                  </div>
+                </div>
+
                 {/* Cor Fluorescente da Rota no Mapa */}
                 <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
                   <div className="flex items-center justify-between gap-2">
@@ -3146,6 +3256,60 @@ export default function App() {
                       className="w-full rounded-xl px-3 py-2 text-sm"
                     />
                   </div>
+                </div>
+
+                {/* Gestão de Radares & Pontos de Atenção Pessoais */}
+                <div className="bg-purple-950/30 border border-purple-500/40 rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold uppercase text-purple-300 flex items-center gap-1.5">
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span>Pontos de Atenção Marcados ({radaresPessoais.length})</span>
+                    </div>
+                    {radaresPessoais.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRadaresPessoais([]);
+                          setUltimoRadarMarcadoId(null);
+                          setRadarProximo(null);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 border border-rose-500/60 text-rose-200 font-extrabold text-[11px]"
+                      >
+                        Remover Todos
+                      </button>
+                    )}
+                  </div>
+
+                  {radaresPessoais.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">
+                      Nenhum ponto de atenção pessoal guardado. Também podes tocar num ponto roxo no mapa para o apagar.
+                    </p>
+                  ) : (
+                    <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                      {radaresPessoais.map((rad) => (
+                        <div
+                          key={rad.id}
+                          className="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-purple-200 truncate">
+                              {rad.local}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              Limite associado: <strong className="text-white">{rad.limiteKmh} km/h</strong>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoverRadarPessoal(rad.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] shrink-0 active:scale-95"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Cópia de Segurança Integral (Exportar / Restaurar) */}
@@ -3622,7 +3786,7 @@ export default function App() {
                 type="submit"
                 className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 min-h-[48px] shadow-lg"
               >
-                Guardar (v2.6.3)
+                Guardar (v2.6.5)
               </button>
             </div>
           </div>
@@ -3746,7 +3910,7 @@ export default function App() {
                   type="submit"
                   className="py-2.5 px-3 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg"
                 >
-                  Guardar (v2.6.3)
+                  Guardar (v2.6.5)
                 </button>
               </div>
             </div>
@@ -4834,14 +4998,26 @@ export default function App() {
               </div>
 
               {/* Botões Rápidos com Luvas */}
-              <div className="grid grid-cols-2 gap-2">
+              <div className={`grid ${radaresPessoais.length > 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                 <button
                   onClick={handleMarcarRadarPessoal}
                   className="bg-purple-950/90 hover:bg-purple-900 border border-purple-500 text-purple-200 font-extrabold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1.5 min-h-[46px]"
                 >
-                  <Camera className="w-4 h-4" />
-                  <span>+Marcar Radar</span>
+                  <Camera className="w-4 h-4 shrink-0" />
+                  <span>+Radar</span>
                 </button>
+
+                {radaresPessoais.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDesfazerUltimoRadarPessoal}
+                    title="Remover o último radar ou ponto pessoal marcado"
+                    className="bg-rose-950/90 hover:bg-rose-900 border border-rose-500/80 text-rose-200 font-extrabold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1 min-h-[46px]"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>-Radar</span>
+                  </button>
+                )}
 
                 <button
                   onClick={() => {
@@ -4971,6 +5147,48 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Indicador em Tempo Real de Inclinação da Mota (Lean Angle) + Tara 0° */}
+              <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Inclinação:
+                  </span>
+                  <span className="text-xs font-black text-amber-300">
+                    {Math.abs(inclinacaoMotaGraus)}°{' '}
+                    {inclinacaoMotaGraus < -1 ? 'ESQ' : inclinacaoMotaGraus > 1 ? 'DIR' : '0°'}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400 truncate">
+                    (Máx {maxInclinacaoSessao.esq}°E / {maxInclinacaoSessao.dir}°D)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void ativarBussolaDispositivo();
+                    calibrarZeroInclinacao();
+                  }}
+                  title="Definir posição atual da mota como 0°"
+                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-sky-300 shrink-0"
+                >
+                  Zero 0°
+                </button>
+              </div>
+
+              {ultimoRadarMarcadoId && (
+                <div className="bg-purple-950/90 border border-purple-400/70 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-purple-100 truncate">
+                    📷 Ponto de atenção guardado agora
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDesfazerUltimoRadarPessoal}
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] shrink-0"
+                  >
+                    Anular Marcação
+                  </button>
+                </div>
+              )}
+
               {/* Ações Rápidas Glove-Friendly: Gasolina, Café, +Radar e Silenciar Alertas */}
               <div className="grid grid-cols-4 gap-1.5">
                 <button
@@ -4989,6 +5207,10 @@ export default function App() {
                 </button>
                 <button
                   onClick={handleMarcarRadarPessoal}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (radaresPessoais.length > 0) handleDesfazerUltimoRadarPessoal();
+                  }}
                   className="bg-purple-950/80 hover:bg-purple-900 border border-purple-500/70 text-purple-200 font-extrabold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 min-h-[48px]"
                 >
                   <Camera className="w-3.5 h-3.5 shrink-0" />
@@ -5249,6 +5471,7 @@ export default function App() {
                     incidenteProximo.incidente.tipo === 'corte_estrada' ||
                     incidenteProximo.incidente.tipo === 'acidente')))
           )}
+          onRemoverRadarPessoal={handleRemoverRadarPessoal}
           manobraFocada={manobraFocadaMapa}
           pontoLongPressPendente={pontoLongPress}
           onMapClick={(lat, lng) => {

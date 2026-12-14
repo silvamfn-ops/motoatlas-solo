@@ -44,6 +44,7 @@ interface MapViewProps {
   modo3D?: boolean;
   corRotaFluorescente?: string;
   rotaComCongestionamento?: boolean;
+  onRemoverRadarPessoal?: (id: string) => void;
   manobraFocada?: { lat: number; lng: number; instrucao: string; trigger: number } | null;
 }
 
@@ -106,6 +107,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
   modo3D = true,
   corRotaFluorescente = 'auto',
   rotaComCongestionamento = false,
+  onRemoverRadarPessoal,
   manobraFocada = null,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -146,6 +148,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     onSelectRota,
     corRotaFluorescente,
     rotaComCongestionamento,
+    onRemoverRadarPessoal,
   });
   latestDataRef.current = {
     rotas,
@@ -158,6 +161,7 @@ export const FreeRideView: React.FC<MapViewProps> = ({
     onSelectRota,
     corRotaFluorescente,
     rotaComCongestionamento,
+    onRemoverRadarPessoal,
   };
 
   useEffect(() => {
@@ -488,6 +492,8 @@ export const FreeRideView: React.FC<MapViewProps> = ({
         ? radList.map((rad) => ({
             type: 'Feature',
             properties: {
+              id: rad.id,
+              tipo: rad.tipo,
               via: rad.via,
               local: rad.local,
               limite: rad.limiteKmh,
@@ -519,16 +525,31 @@ export const FreeRideView: React.FC<MapViewProps> = ({
       map.on('click', 'radares-circle', (e) => {
         const props = e.features?.[0]?.properties;
         if (!props) return;
-        new maplibregl.Popup({ offset: 12 })
-          .setLngLat(e.lngLat)
-          .setHTML(
-            `<div style="font-family:sans-serif;min-width:170px;">
-              <strong style="color:#fbbf24;">📷 RADAR (${props.via})</strong><br/>
-              <span style="font-size:12px;">${props.local}</span><br/>
-              <strong>Limite: ${props.limite} km/h</strong>
-            </div>`
-          )
-          .addTo(map);
+        const isPessoal = props.tipo === 'pessoal' && props.id;
+        const container = document.createElement('div');
+        container.style.fontFamily = 'sans-serif';
+        container.style.minWidth = '185px';
+        container.innerHTML = `
+          <strong style="color:${isPessoal ? '#c084fc' : '#fbbf24'};">📷 ${
+          isPessoal ? 'PONTO PESSOAL' : `RADAR (${props.via})`
+        }</strong><br/>
+          <span style="font-size:12px;">${props.local}</span><br/>
+          <strong>Limite: ${props.limite} km/h</strong>
+        `;
+        const popup = new maplibregl.Popup({ offset: 12 }).setLngLat(e.lngLat);
+        if (isPessoal) {
+          const btnRemover = document.createElement('button');
+          btnRemover.type = 'button';
+          btnRemover.textContent = '🗑️ Remover marcação';
+          btnRemover.style.cssText =
+            'margin-top:8px;width:100%;padding:7px 10px;border-radius:8px;border:none;background:#e11d48;color:#fff;font-weight:800;font-size:12px;cursor:pointer;';
+          btnRemover.onclick = () => {
+            latestDataRef.current.onRemoverRadarPessoal?.(String(props.id));
+            popup.remove();
+          };
+          container.appendChild(btnRemover);
+        }
+        popup.setDOMContent(container).addTo(map);
       });
     } else {
       (map.getSource('radares-source') as maplibregl.GeoJSONSource).setData(radaresGeo);
