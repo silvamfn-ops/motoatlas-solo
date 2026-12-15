@@ -1066,18 +1066,17 @@ export default function App() {
       const ctx = new AudioCtx();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.frequency.setValueAtTime(1174, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1046, ctx.currentTime);
+      gain.gain.setValueAtTime(0.16, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
-      osc.stop(ctx.currentTime + 0.28);
+      osc.stop(ctx.currentTime + 0.14);
       setTimeout(() => {
         ctx.close().catch(() => {});
-      }, 340);
+      }, 200);
     } catch {}
   }, []);
 
@@ -1142,9 +1141,6 @@ export default function App() {
               estavaAcimaLimiarInclRef.current = true;
               ultimoAlertaInclMsRef.current = now;
               tocarBeepAlertaInclinacao();
-              falarTexto(
-                `Atenção, inclinação ${absGraus} graus à ${ladoAtual === 'ESQ' ? 'esquerda' : 'direita'}.`
-              );
             }
           } else if (absGraus < Math.max(15, limiarAlertaInclinacao - 6)) {
             if (estavaAcimaLimiarInclRef.current) {
@@ -3900,7 +3896,7 @@ export default function App() {
                 type="submit"
                 className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 min-h-[48px] shadow-lg"
               >
-                Guardar (v2.6.8-fix1)
+                Guardar (v2.6.8-fix2)
               </button>
             </div>
           </div>
@@ -4024,7 +4020,7 @@ export default function App() {
                   type="submit"
                   className="py-2.5 px-3 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg"
                 >
-                  Guardar (v2.6.8-fix1)
+                  Guardar (v2.6.8-fix2)
                 </button>
               </div>
             </div>
@@ -5112,11 +5108,18 @@ export default function App() {
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    {alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
-                      ? '⚠️ LIMITE:'
-                      : 'Inclinação:'}
-                  </span>
+                  {alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao ? (
+                    <span
+                      aria-label="Alerta de inclinação"
+                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white text-xs font-black leading-none shrink-0"
+                    >
+                      !
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Inclinação:
+                    </span>
+                  )}
                   <span
                     className={`text-xs font-black ${
                       alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
@@ -5303,11 +5306,18 @@ export default function App() {
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    {alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
-                      ? '⚠️ LIMITE:'
-                      : 'Inclinação:'}
-                  </span>
+                  {alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao ? (
+                    <span
+                      aria-label="Alerta de inclinação"
+                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white text-xs font-black leading-none shrink-0"
+                    >
+                      !
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Inclinação:
+                    </span>
+                  )}
                   <span
                     className={`text-xs font-black ${
                       alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
