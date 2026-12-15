@@ -611,6 +611,15 @@ export default function App() {
     return [...rotas].sort((a, b) => a.tempoEstimadoMin - b.tempoEstimadoMin)[0];
   }, [rotas, modoAtivo, decisaoIA, rotaManualId]);
 
+  const passosLista = rotaSelecionada?.passos || [];
+  const passoAtual = passosLista[indicePassoAtivo] || passosLista[0];
+  const proximoPasso = passosLista[indicePassoAtivo + 1];
+  const limiteVia = radarProximo
+    ? radarProximo.radar.limiteKmh
+    : modoConducaoLivre
+    ? infoViaLivre?.limiteKmh ?? 50
+    : passoAtual?.limiteViaKmh ?? 50;
+
   // Enriquecer rota selecionada com radares dinâmicos OSM (PT/ES)
   useEffect(() => {
     if (!rotaSelecionada || rotaSelecionada.coordenadas.length < 2) return;
@@ -3891,7 +3900,7 @@ export default function App() {
                 type="submit"
                 className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 min-h-[48px] shadow-lg"
               >
-                Guardar (v2.6.8)
+                Guardar (v2.6.8-fix1)
               </button>
             </div>
           </div>
@@ -4015,7 +4024,7 @@ export default function App() {
                   type="submit"
                   className="py-2.5 px-3 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg"
                 >
-                  Guardar (v2.6.8)
+                  Guardar (v2.6.8-fix1)
                 </button>
               </div>
             </div>
@@ -4036,14 +4045,6 @@ export default function App() {
   // ============================================================================
   // DADOS DA MANOBRA ATIVA E PROGRESSO DA VIAGEM
   // ============================================================================
-  const passosLista = rotaSelecionada?.passos || [];
-  const passoAtual = passosLista[indicePassoAtivo] || passosLista[0];
-  const proximoPasso = passosLista[indicePassoAtivo + 1];
-  const limiteVia = radarProximo
-    ? radarProximo.radar.limiteKmh
-    : modoConducaoLivre
-    ? infoViaLivre?.limiteKmh ?? 50
-    : passoAtual?.limiteViaKmh ?? 50;
 
   const emExcesso = velocidadeAtualKmh > limiteVia + excessoVelocidade;
   const climaAtual = decisaoIA?.clima_rota_escolhida?.[0];
