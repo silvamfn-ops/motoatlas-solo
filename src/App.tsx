@@ -23,13 +23,18 @@ import {
   Search,
   CheckCircle2,
   AlertCircle,
-  Bike,
+  Sparkles,
+  Share2,
+  Ghost,
+  Box,
+  MapPin,
 } from 'lucide-react';
 import {
   gerarSessaoDemonstracaoSintra,
   parseGPXForReplay,
   ReplayPoint,
   ReplaySession,
+  ReplayWaypoint,
 } from './services/gpxReplayParser';
 import {
   arquivarGpxNoDrive,
@@ -39,6 +44,8 @@ import {
   DriveGpxFileItem,
 } from './services/googleDriveGpxService';
 import { LeanHorizonGauge } from './components/LeanHorizonGauge';
+import { TelemetryTimeline } from './components/TelemetryTimeline';
+import { ShareSummaryModal } from './components/ShareSummaryModal';
 
 type ColorMode = 'lean' | 'speed';
 type MapStyleMode = 'dark' | 'streets' | 'satellite';
@@ -83,10 +90,10 @@ function formatarDataCurta(iso: string): string {
 function corSegmento(pt: ReplayPoint, mode: ColorMode): string {
   if (mode === 'lean') {
     const abs = Math.abs(pt.leanDeg);
-    if (abs >= 40) return '#f43f5e'; // Vermelho vivo (>= 40°)
-    if (abs >= 28) return '#f59e0b'; // Âmbar (28° - 39°)
-    if (abs >= 15) return '#38bdf8'; // Azul céu (15° - 27°)
-    return '#10b981'; // Verde (reta / < 15°)
+    if (abs >= 40) return '#f43f5e';
+    if (abs >= 28) return '#f59e0b';
+    if (abs >= 15) return '#38bdf8';
+    return '#10b981';
   } else {
     const v = pt.speedKmh;
     if (v >= 120) return '#f43f5e';
@@ -96,9 +103,10 @@ function corSegmento(pt: ReplayPoint, mode: ColorMode): string {
   }
 }
 
-function buildColoredGeoJSON(points: ReplayPoint[], mode: ColorMode) {
+function buildColoredGeoJSON(points: ReplayPoint[], mode: ColorMode, maxIndex?: number) {
+  const limit = maxIndex !== undefined ? Math.min(points.length - 1, maxIndex) : points.length - 1;
   const features: any[] = [];
-  for (let i = 1; i < points.length; i++) {
+  for (let i = 1; i <= limit; i++) {
     const p1 = points[i - 1];
     const p2 = points[i];
     features.push({
@@ -121,14 +129,47 @@ function buildColoredGeoJSON(points: ReplayPoint[], mode: ColorMode) {
   };
 }
 
+function buildGhostLineGeoJSON(points: ReplayPoint[], maxIndex: number) {
+  const limit = Math.min(points.length - 1, maxIndex);
+  if (limit < 1) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: points.slice(0, limit + 1).map((p) => [p.lng, p.lat]),
+        },
+      },
+    ],
+  };
+}
+
 export default function App() {
-  // Biblioteca de gravações guardadas localmente
   const [sessions, setSessions] = useState<ReplaySession[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_SESSIONS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as ReplaySession[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          // Garantir retrocompatibilidade com sessões antigas guardadas
+          return parsed.map((s) => ({
+            ...s,
+            minEleM: s.minEleM ?? null,
+            elevGainM: s.elevGainM ?? 0,
+            waypoints: s.waypoints ?? [],
+            topCorners: s.topCorners ?? [],
+            points: s.points.map((p) => ({
+              ...p,
+              gLongitudinal: p.gLongitudinal ?? 0,
+              gLateral: p.gLateral ?? 0,
+            })),
+          }));
+        }
       }
     } catch {}
     return [gerarSessaoDemonstracaoSintra()];
@@ -140,18 +181,30 @@ export default function App() {
     [sessions, activeSessionId]
   );
 
+  // Sessão Fantasma (Ghost Mode)
+  const [ghostSessionId, setGhostSessionId] = useState<string | null>(null);
+  const ghostSession = useMemo(
+    () => (ghostSessionId ? sessions.find((s) => s.id === ghostSessionId) || null : null),
+    [sessions, ghostSessionId]
+  );
+
   // Estado do leitor NVR
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playbackRate, setPlaybackRate] = useState<number>(5); // 1x, 2x, 5x, 10x, 20x
+  const [playbackRate, setPlaybackRate] = useState<number>(5);
+  const [highlightsMode, setHighlightsMode] = useState<boolean>(false);
   const [colorMode, setColorMode] = useState<ColorMode>('lean');
   const [mapStyleMode, setMapStyleMode] = useState<MapStyleMode>('dark');
   const [followCamera, setFollowCamera] = useState<boolean>(true);
+  const [camera3D, setCamera3D] = useState<boolean>(false);
+  const [trailingGlow, setTrailingGlow] = useState<boolean>(true);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [activeWaypointCard, setActiveWaypointCard] = useState<ReplayWaypoint | null>(null);
 
-  // Integração Google Drive opcional
+  // Integração Google Drive
   const [driveModalOpen, setDriveModalOpen] = useState<boolean>(false);
   const [googleClientId, setGoogleClientId] = useState<string>(
     () =>
@@ -174,10 +227,11 @@ export default function App() {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const motoMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const motoOuterElRef = useRef<HTMLDivElement | null>(null);
   const motoArrowRef = useRef<HTMLDivElement | null>(null);
+  const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const peakMarkersRef = useRef<maplibregl.Marker[]>([]);
 
-  // Persistir sessões (sem rawXml gigante se ultrapassar quota)
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(sessions.slice(0, 25)));
@@ -197,10 +251,13 @@ export default function App() {
     localStorage.setItem(STORAGE_DRIVE_FOLDER_KEY, driveFolderName);
   }, [driveFolderName]);
 
-  // Reiniciar cursor ao mudar de gravação
   useEffect(() => {
     setCurrentIndex(0);
     setIsPlaying(false);
+    setActiveWaypointCard(null);
+    if (ghostSessionId === activeSessionId) {
+      setGhostSessionId(null);
+    }
   }, [activeSessionId]);
 
   const currentPoint: ReplayPoint | null = useMemo(() => {
@@ -209,7 +266,28 @@ export default function App() {
     return activeSession.points[safeIdx];
   }, [activeSession, currentIndex]);
 
-  // Motor de reprodução NVR com multiplicador de velocidade (1x..20x)
+  const elapsedSec = useMemo(() => {
+    if (!activeSession || !currentPoint) return 0;
+    return Math.max(0, Math.round((currentPoint.timeMs - activeSession.points[0].timeMs) / 1000));
+  }, [activeSession, currentPoint]);
+
+  // Ponto sincronizado da mota Fantasma (pelo tempo decorrido desde a partida)
+  const ghostPoint: ReplayPoint | null = useMemo(() => {
+    if (!ghostSession || ghostSession.points.length === 0) return null;
+    const gStart = ghostSession.points[0].timeMs;
+    const targetTime = gStart + elapsedSec * 1000;
+    let best = ghostSession.points[0];
+    for (let i = 1; i < ghostSession.points.length; i++) {
+      if (ghostSession.points[i].timeMs <= targetTime) {
+        best = ghostSession.points[i];
+      } else {
+        break;
+      }
+    }
+    return best;
+  }, [ghostSession, elapsedSec]);
+
+  // Motor de reprodução NVR com Modo Highlights Automático
   useEffect(() => {
     if (!isPlaying || !activeSession || activeSession.points.length < 2) return;
 
@@ -221,9 +299,25 @@ export default function App() {
     const tick = (now: number) => {
       const dtRealMs = Math.min(120, now - lastFrameMs);
       lastFrameMs = now;
-      virtualTimeMs += dtRealMs * playbackRate;
 
       const pts = activeSession.points;
+      const curPt = pts[cursor];
+
+      // Velocidade dinâmica no Modo Highlights: abranda em curvas >22° ou perto da vel. máxima, acelera nas retas
+      let effectiveRate = playbackRate;
+      if (highlightsMode && curPt) {
+        const isHighLean = Math.abs(curPt.leanDeg) >= 22;
+        const isNearTopSpeed =
+          activeSession.maxSpeedKmh > 0 && curPt.speedKmh >= activeSession.maxSpeedKmh * 0.9;
+        if (isHighLean || isNearTopSpeed) {
+          effectiveRate = 1.5;
+        } else {
+          effectiveRate = Math.max(12, Math.round(activeSession.durationSec / 28));
+        }
+      }
+
+      virtualTimeMs += dtRealMs * effectiveRate;
+
       while (cursor < pts.length - 1 && pts[cursor + 1].timeMs <= virtualTimeMs) {
         cursor++;
       }
@@ -242,7 +336,18 @@ export default function App() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, playbackRate, activeSession, currentIndex]);
+  }, [isPlaying, playbackRate, highlightsMode, activeSession, currentIndex]);
+
+  // Pop-up automático ao passar por um Waypoint
+  useEffect(() => {
+    if (!activeSession || !activeSession.waypoints.length) return;
+    const hit = activeSession.waypoints.find(
+      (w) => Math.abs(w.nearestPointIndex - currentIndex) <= 1
+    );
+    if (hit && activeWaypointCard?.id !== hit.id) {
+      setActiveWaypointCard(hit);
+    }
+  }, [currentIndex, activeSession, activeWaypointCard]);
 
   // Construção do estilo de mapa base
   const getMapStyleObject = useCallback((mode: MapStyleMode): any => {
@@ -323,17 +428,44 @@ export default function App() {
     };
   }, []);
 
-  // Desenhar camadas do percurso no mapa
+  // Desenhar camadas do percurso, rasto dinâmico, sessão fantasma e marcadores no mapa
   const sincronizarCamadasPercurso = useCallback(
     (map: maplibregl.Map) => {
       if (!activeSession || activeSession.points.length < 2) return;
 
-      const geojson = buildColoredGeoJSON(activeSession.points, colorMode);
+      const fullGeojson = buildColoredGeoJSON(activeSession.points, colorMode);
+      const progressGeojson = trailingGlow
+        ? buildColoredGeoJSON(activeSession.points, colorMode, currentIndex)
+        : fullGeojson;
 
+      // 1. Traçado futuro / base tracejada
+      if (!map.getSource('replay-route-base')) {
+        map.addSource('replay-route-base', {
+          type: 'geojson',
+          data: fullGeojson as any,
+        });
+        map.addLayer({
+          id: 'replay-route-future',
+          type: 'line',
+          source: 'replay-route-base',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#475569',
+            'line-width': 3,
+            'line-dasharray': [2, 2],
+            'line-opacity': trailingGlow ? 0.5 : 0,
+          },
+        });
+      } else {
+        (map.getSource('replay-route-base') as maplibregl.GeoJSONSource).setData(fullGeojson as any);
+        map.setPaintProperty('replay-route-future', 'line-opacity', trailingGlow ? 0.5 : 0);
+      }
+
+      // 2. Traçado ativo colorido (Rasto Dinâmico com brilho)
       if (!map.getSource('replay-route')) {
         map.addSource('replay-route', {
           type: 'geojson',
-          data: geojson as any,
+          data: progressGeojson as any,
         });
         map.addLayer({
           id: 'replay-route-casing',
@@ -342,7 +474,7 @@ export default function App() {
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: {
             'line-color': '#020617',
-            'line-width': 9,
+            'line-width': 10,
             'line-opacity': 0.85,
           },
         });
@@ -353,24 +485,58 @@ export default function App() {
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: {
             'line-color': ['get', 'color'],
-            'line-width': 5,
+            'line-width': 5.5,
           },
         });
       } else {
-        const src = map.getSource('replay-route') as maplibregl.GeoJSONSource;
-        src.setData(geojson as any);
+        (map.getSource('replay-route') as maplibregl.GeoJSONSource).setData(progressGeojson as any);
       }
 
-      // Marcadores de picos (Velocidade Máxima & Inclinação Máxima)
+      // 3. Traçado da Sessão Fantasma (Ghost Mode)
+      const ghostGeo =
+        ghostSession && ghostPoint
+          ? buildGhostLineGeoJSON(ghostSession.points, ghostPoint.index)
+          : { type: 'FeatureCollection', features: [] };
+
+      if (!map.getSource('ghost-route')) {
+        map.addSource('ghost-route', {
+          type: 'geojson',
+          data: ghostGeo as any,
+        });
+        map.addLayer({
+          id: 'ghost-route-line',
+          type: 'line',
+          source: 'ghost-route',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#c084fc',
+            'line-width': 4,
+            'line-dasharray': [1.5, 1.5],
+            'line-opacity': 0.85,
+          },
+        });
+      } else {
+        (map.getSource('ghost-route') as maplibregl.GeoJSONSource).setData(ghostGeo as any);
+      }
+    },
+    [activeSession, colorMode, trailingGlow, currentIndex, ghostSession, ghostPoint]
+  );
+
+  // Atualizar marcadores fixos da sessão (Picos, Top Curvas e Waypoints)
+  const sincronizarMarcadoresSessao = useCallback(
+    (map: maplibregl.Map) => {
       peakMarkersRef.current.forEach((m) => m.remove());
       peakMarkersRef.current = [];
+      if (!activeSession || activeSession.points.length < 2) return;
 
       const pts = activeSession.points;
+
+      // Velocidade Máxima
       const maxSpeedPt = pts[activeSession.maxSpeedIndex];
       if (maxSpeedPt && activeSession.maxSpeedKmh > 0) {
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = `Velocidade Máxima: ${activeSession.maxSpeedKmh} km/h (clicar para saltar)`;
+        el.title = `Velocidade Máxima: ${activeSession.maxSpeedKmh} km/h`;
         el.style.cssText =
           'background:#020617;color:#38bdf8;border:2px solid #38bdf8;border-radius:9999px;padding:2px 7px;font-size:10px;font-weight:900;box-shadow:0 4px 12px rgba(0,0,0,0.6);cursor:pointer;';
         el.textContent = `⚡ ${activeSession.maxSpeedKmh} km/h`;
@@ -378,39 +544,53 @@ export default function App() {
           setIsPlaying(false);
           setCurrentIndex(activeSession.maxSpeedIndex);
         };
-        const mk = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-          .setLngLat([maxSpeedPt.lng, maxSpeedPt.lat])
-          .addTo(map);
-        peakMarkersRef.current.push(mk);
+        peakMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'bottom' })
+            .setLngLat([maxSpeedPt.lng, maxSpeedPt.lat])
+            .addTo(map)
+        );
       }
 
-      const maxLeanIdx =
-        activeSession.maxLeanLeftDeg >= activeSession.maxLeanRightDeg
-          ? activeSession.maxLeanLeftIndex
-          : activeSession.maxLeanRightIndex;
-      const maxLeanVal = Math.max(
-        activeSession.maxLeanLeftDeg,
-        activeSession.maxLeanRightDeg
-      );
-      const maxLeanPt = pts[maxLeanIdx];
-      if (maxLeanPt && maxLeanVal > 5) {
+      // Top Curvas (1 a 5)
+      activeSession.topCorners.forEach((corner) => {
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = `Inclinação Máxima: ${maxLeanVal}° (clicar para saltar)`;
+        el.title = `Curva #${corner.rank}: ${corner.leanDeg}° ${corner.side} a ${corner.speedKmh} km/h`;
         el.style.cssText =
-          'background:#020617;color:#fbbf24;border:2px solid #f59e0b;border-radius:9999px;padding:2px 7px;font-size:10px;font-weight:900;box-shadow:0 4px 12px rgba(0,0,0,0.6);cursor:pointer;';
-        el.textContent = `🏍️ ${maxLeanVal}°`;
+          'background:#020617;color:#fbbf24;border:2px solid #f59e0b;border-radius:9999px;padding:1px 6px;font-size:10px;font-weight:900;box-shadow:0 4px 12px rgba(0,0,0,0.6);cursor:pointer;';
+        el.textContent = `#${corner.rank} • ${corner.leanDeg}°`;
         el.onclick = () => {
           setIsPlaying(false);
-          setCurrentIndex(maxLeanIdx);
+          setCurrentIndex(corner.pointIndex);
         };
-        const mk = new maplibregl.Marker({ element: el, anchor: 'top' })
-          .setLngLat([maxLeanPt.lng, maxLeanPt.lat])
-          .addTo(map);
-        peakMarkersRef.current.push(mk);
-      }
+        peakMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'top' })
+            .setLngLat([corner.lng, corner.lat])
+            .addTo(map)
+        );
+      });
+
+      // Waypoints do GPX
+      activeSession.waypoints.forEach((wpt) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.title = `${wpt.name}${wpt.desc ? ` — ${wpt.desc}` : ''}`;
+        el.style.cssText =
+          'background:#3b0764;color:#e9d5ff;border:2px solid #c084fc;border-radius:8px;padding:2px 6px;font-size:10px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.6);cursor:pointer;';
+        el.textContent = `📍 ${wpt.name}`;
+        el.onclick = () => {
+          setIsPlaying(false);
+          setCurrentIndex(wpt.nearestPointIndex);
+          setActiveWaypointCard(wpt);
+        };
+        peakMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'bottom' })
+            .setLngLat([wpt.lng, wpt.lat])
+            .addTo(map)
+        );
+      });
     },
-    [activeSession, colorMode]
+    [activeSession]
   );
 
   // Inicializar instância MapLibre
@@ -428,12 +608,13 @@ export default function App() {
 
     const el = document.createElement('div');
     el.style.cssText =
-      'width:38px;height:38px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 20px rgba(245,158,11,0.95);display:flex;align-items:center;justify-content:center;';
+      'width:38px;height:38px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 20px rgba(245,158,11,0.95);display:flex;align-items:center;justify-content:center;transition:background-color 0.2s, box-shadow 0.2s;';
     const arrow = document.createElement('div');
     arrow.innerHTML = '▲';
     arrow.style.cssText =
       'color:#020617;font-size:16px;font-weight:900;line-height:1;transition:transform 0.15s linear;';
     el.appendChild(arrow);
+    motoOuterElRef.current = el;
     motoArrowRef.current = arrow;
 
     const marker = new maplibregl.Marker({ element: el })
@@ -442,6 +623,7 @@ export default function App() {
 
     map.on('load', () => {
       sincronizarCamadasPercurso(map);
+      sincronizarMarcadoresSessao(map);
     });
 
     mapRef.current = map;
@@ -449,9 +631,11 @@ export default function App() {
 
     return () => {
       peakMarkersRef.current.forEach((m) => m.remove());
+      ghostMarkerRef.current?.remove();
       map.remove();
       mapRef.current = null;
       motoMarkerRef.current = null;
+      ghostMarkerRef.current = null;
     };
   }, []);
 
@@ -463,42 +647,105 @@ export default function App() {
     map.once('styledata', () => {
       sincronizarCamadasPercurso(map);
     });
-  }, [mapStyleMode, getMapStyleObject, sincronizarCamadasPercurso]);
+  }, [mapStyleMode, getMapStyleObject]);
 
-  // Atualizar traçado colorido e enquadrar percurso quando muda a sessão ou modo de cor
+  // Atualizar traçado quando muda o cursor (rasto dinâmico), cor ou ghost
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    sincronizarCamadasPercurso(map);
+  }, [sincronizarCamadasPercurso]);
+
+  // Enquadrar percurso e atualizar marcadores fixos quando muda a sessão
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !activeSession || activeSession.points.length < 2) return;
 
     if (map.isStyleLoaded()) {
-      sincronizarCamadasPercurso(map);
+      sincronizarMarcadoresSessao(map);
     }
 
     const bounds = new maplibregl.LngLatBounds();
     activeSession.points.forEach((p) => bounds.extend([p.lng, p.lat]));
     map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
-  }, [activeSession, colorMode, sincronizarCamadasPercurso]);
+  }, [activeSession, sincronizarMarcadoresSessao]);
 
-  // Mover marcador da mota conforme o cursor da timeline
+  // Alternar modo Câmara 3D Perseguição vs Vista Aérea 2D
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (camera3D) {
+      setFollowCamera(true);
+      map.easeTo({
+        pitch: 58,
+        bearing: currentPoint?.headingDeg || 0,
+        zoom: Math.max(map.getZoom(), 15),
+        duration: 500,
+      });
+    } else {
+      map.easeTo({
+        pitch: 0,
+        bearing: 0,
+        duration: 450,
+      });
+    }
+  }, [camera3D]);
+
+  // Mover marcador da mota (com aura de travagem/aceleração), marcador Fantasma e Câmara 3D
   useEffect(() => {
     const map = mapRef.current;
     const marker = motoMarkerRef.current;
     if (!map || !marker || !currentPoint) return;
 
     marker.setLngLat([currentPoint.lng, currentPoint.lat]);
+
+    // Aura dinâmica de travagem (vermelho) / aceleração (verde) / cruzeiro (âmbar)
+    if (motoOuterElRef.current) {
+      if (currentPoint.gLongitudinal <= -0.18) {
+        motoOuterElRef.current.style.background = '#f43f5e';
+        motoOuterElRef.current.style.boxShadow = '0 0 24px rgba(244, 63, 94, 0.95)';
+      } else if (currentPoint.gLongitudinal >= 0.18) {
+        motoOuterElRef.current.style.background = '#10b981';
+        motoOuterElRef.current.style.boxShadow = '0 0 24px rgba(16, 185, 129, 0.95)';
+      } else {
+        motoOuterElRef.current.style.background = '#f59e0b';
+        motoOuterElRef.current.style.boxShadow = '0 0 20px rgba(245, 158, 11, 0.95)';
+      }
+    }
+
     if (motoArrowRef.current) {
-      motoArrowRef.current.style.transform = `rotate(${currentPoint.headingDeg}deg)`;
+      const rot = camera3D ? 0 : currentPoint.headingDeg;
+      motoArrowRef.current.style.transform = `rotate(${rot}deg)`;
+    }
+
+    // Marcador da Mota Fantasma
+    if (ghostPoint) {
+      if (!ghostMarkerRef.current) {
+        const gEl = document.createElement('div');
+        gEl.style.cssText =
+          'width:30px;height:30px;border-radius:9999px;background:rgba(192,132,252,0.85);border:2px dashed #ffffff;box-shadow:0 0 14px rgba(192,132,252,0.8);display:flex;align-items:center;justify-content:center;font-size:13px;';
+        gEl.textContent = '👻';
+        ghostMarkerRef.current = new maplibregl.Marker({ element: gEl })
+          .setLngLat([ghostPoint.lng, ghostPoint.lat])
+          .addTo(map);
+      } else {
+        ghostMarkerRef.current.setLngLat([ghostPoint.lng, ghostPoint.lat]);
+      }
+    } else if (ghostMarkerRef.current) {
+      ghostMarkerRef.current.remove();
+      ghostMarkerRef.current = null;
     }
 
     if (followCamera) {
       map.easeTo({
         center: [currentPoint.lng, currentPoint.lat],
+        ...(camera3D ? { bearing: currentPoint.headingDeg, pitch: 58 } : {}),
         duration: isPlaying ? 140 : 300,
       });
     }
-  }, [currentPoint, followCamera, isPlaying]);
+  }, [currentPoint, ghostPoint, followCamera, camera3D, isPlaying]);
 
-  // Importação de ficheiros GPX locais (múltiplos)
+  // Importação de ficheiros GPX locais
   const processarFicheirosLocais = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     let importados = 0;
@@ -627,11 +874,6 @@ export default function App() {
     );
   }, [sessions, searchQuery]);
 
-  const elapsedSec = useMemo(() => {
-    if (!activeSession || !currentPoint) return 0;
-    return Math.max(0, Math.round((currentPoint.timeMs - activeSession.points[0].timeMs) / 1000));
-  }, [activeSession, currentPoint]);
-
   return (
     <div
       className="fixed inset-0 bg-slate-950 text-slate-50 flex flex-col overflow-hidden select-none"
@@ -656,7 +898,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Barra Superior estilo NVR / Videovigilância */}
+      {/* Barra Superior */}
       <header className="bg-slate-900 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2 z-30 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
@@ -677,10 +919,10 @@ export default function App() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-xs font-black uppercase tracking-wider text-amber-400">
-                MotoAtlas Replay • NVR
+                MotoAtlas Replay • Studio
               </span>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
-                v1.0
+                v2.0
               </span>
             </div>
             <div className="text-sm font-extrabold text-white truncate">
@@ -689,8 +931,20 @@ export default function App() {
           </div>
         </div>
 
-        {/* Botões de Ação: Abrir GPX Local + Google Drive */}
+        {/* Botões de Ação */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {activeSession && (
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+              title="Gerar cartão de resumo para partilhar"
+            >
+              <Share2 className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline">Resumo PNG</span>
+            </button>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -754,9 +1008,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Área Central: Biblioteca Lateral + Mapa + Telemetria */}
+      {/* Área Central */}
       <div className="flex-1 flex min-h-0 relative">
-        {/* Painel Esquerdo: Arquivo de Gravações */}
+        {/* Painel Esquerdo: Arquivo de Gravações + Top 5 Curvas */}
         {sidebarOpen && (
           <aside className="w-72 sm:w-80 bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 z-20">
             <div className="p-2.5 border-b border-slate-800 space-y-2">
@@ -770,7 +1024,6 @@ export default function App() {
                     onClick={() => void handleArquivarSessaoNoDrive()}
                     disabled={driveBusy}
                     className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/50 text-sky-300 text-[10px] font-extrabold flex items-center gap-1"
-                    title="Enviar esta gravação para a pasta no Google Drive"
                   >
                     <CloudUpload className="w-3 h-3" />
                     <span>Guardar Drive</span>
@@ -793,6 +1046,7 @@ export default function App() {
             <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
               {filteredSessions.map((item) => {
                 const selected = item.id === activeSession?.id;
+                const isGhost = item.id === ghostSessionId;
                 return (
                   <div
                     key={item.id}
@@ -800,6 +1054,8 @@ export default function App() {
                     className={`p-2.5 rounded-xl border cursor-pointer transition-all ${
                       selected
                         ? 'bg-slate-800 border-amber-400 shadow-md'
+                        : isGhost
+                        ? 'bg-purple-950/40 border-purple-500'
                         : 'bg-slate-950/80 border-slate-800/90 hover:border-slate-700'
                     }`}
                   >
@@ -830,19 +1086,41 @@ export default function App() {
                         </div>
                       </div>
 
-                      {sessions.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSessions((prev) => prev.filter((s) => s.id !== item.id));
-                          }}
-                          className="p-1 text-slate-500 hover:text-rose-400 shrink-0"
-                          title="Remover do arquivo local"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {/* Botão Comparar como Fantasma (Ghost Mode) */}
+                        {!selected && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setGhostSessionId((prev) => (prev === item.id ? null : item.id));
+                            }}
+                            className={`p-1 rounded-lg border text-[10px] font-bold ${
+                              isGhost
+                                ? 'bg-purple-500 text-slate-950 border-purple-300'
+                                : 'bg-slate-900 text-purple-300 border-slate-700 hover:border-purple-400'
+                            }`}
+                            title="Comparar como Mota Fantasma em simultâneo"
+                          >
+                            <Ghost className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {sessions.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (ghostSessionId === item.id) setGhostSessionId(null);
+                              setSessions((prev) => prev.filter((s) => s.id !== item.id));
+                            }}
+                            className="p-1 text-slate-500 hover:text-rose-400"
+                            title="Remover do arquivo local"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-1 mt-2 pt-1.5 border-t border-slate-800/80 text-[10px] font-bold">
@@ -859,18 +1137,45 @@ export default function App() {
                   </div>
                 );
               })}
+
+              {/* Secção Top 5 Curvas da Volta Ativa */}
+              {activeSession && activeSession.topCorners.length > 0 && (
+                <div className="pt-2 mt-2 border-t border-slate-800 space-y-1.5">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-400 px-1">
+                    Top Curvas Técnicas ({activeSession.topCorners.length})
+                  </div>
+                  {activeSession.topCorners.map((c) => (
+                    <button
+                      key={`corner_${c.rank}`}
+                      type="button"
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setCurrentIndex(c.pointIndex);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-[11px] transition-colors"
+                    >
+                      <span className="font-extrabold text-amber-300">
+                        #{c.rank} • {c.leanDeg}° {c.side}
+                      </span>
+                      <span className="text-slate-400 font-mono text-[10px]">
+                        {c.speedKmh} km/h • km {c.distFromStartKm}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </aside>
         )}
 
-        {/* Viewport Principal: Mapa + Instrumentos Sobrepostos */}
+        {/* Viewport Principal: Mapa + Controlos */}
         <main className="flex-1 relative min-w-0 bg-slate-950">
           <div ref={mapContainerRef} className="w-full h-full" />
 
-          {/* Controlos flutuantes no canto superior esquerdo do mapa */}
-          <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
-            {/* Modo de Cor do Traçado: Inclinação vs Velocidade */}
-            <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg">
+          {/* Controlos flutuantes no canto superior esquerdo */}
+          <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
+            {/* Cor do Traçado */}
+            <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
               <button
                 type="button"
                 onClick={() => setColorMode('lean')}
@@ -881,7 +1186,7 @@ export default function App() {
                 }`}
               >
                 <Flame className="w-3.5 h-3.5" />
-                <span>Cor: Inclinação</span>
+                <span>Inclinação</span>
               </button>
               <button
                 type="button"
@@ -893,12 +1198,12 @@ export default function App() {
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>Cor: Velocidade</span>
+                <span>Velocidade</span>
               </button>
             </div>
 
             {/* Estilo do Mapa Base */}
-            <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg">
+            <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
               <Layers className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
               {(
                 [
@@ -922,23 +1227,95 @@ export default function App() {
               ))}
             </div>
 
-            {/* Câmara a seguir mota */}
+            {/* Câmara Perseguição 3D */}
+            <button
+              type="button"
+              onClick={() => setCamera3D((v) => !v)}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 pointer-events-auto ${
+                camera3D
+                  ? 'bg-amber-400 border-amber-200 text-slate-950'
+                  : 'bg-slate-900/95 border-slate-700 text-slate-300 hover:text-white'
+              }`}
+              title="Alternar entre Vista Aérea 2D e Perseguição 3D"
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>{camera3D ? 'Câmara 3D' : 'Vista 2D'}</span>
+            </button>
+
+            {/* Seguir Mota */}
             <button
               type="button"
               onClick={() => setFollowCamera((f) => !f)}
-              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 pointer-events-auto ${
                 followCamera
                   ? 'bg-emerald-500 border-emerald-300 text-slate-950'
                   : 'bg-slate-900/95 border-slate-700 text-slate-300'
               }`}
             >
               <Navigation className="w-3.5 h-3.5" />
-              <span>{followCamera ? 'Seguir Mota' : 'Câmara Livre'}</span>
+              <span>{followCamera ? 'Seguir Mota' : 'Livre'}</span>
+            </button>
+
+            {/* Rasto Dinâmico */}
+            <button
+              type="button"
+              onClick={() => setTrailingGlow((t) => !t)}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg pointer-events-auto ${
+                trailingGlow
+                  ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                  : 'bg-slate-900/95 border-slate-700 text-slate-400'
+              }`}
+              title="Desenhar o percurso progressivamente à medida que a mota avança"
+            >
+              <span>{trailingGlow ? 'Rasto Progressivo' : 'Traçado Completo'}</span>
             </button>
           </div>
 
-          {/* Legenda compacta da escala de cores no canto inferior esquerdo do mapa */}
-          <div className="absolute bottom-3 left-3 z-10 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-300 flex items-center gap-2.5 shadow-lg">
+          {/* Cartão Pop-up de Waypoint quando a mota passa por um ponto */}
+          {activeWaypointCard && (
+            <div className="absolute top-16 right-3 z-20 max-w-xs bg-slate-900/95 border-2 border-purple-500 rounded-2xl p-3 shadow-2xl space-y-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-purple-300 font-black text-xs">
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>{activeWaypointCard.name}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveWaypointCard(null)}
+                  className="text-slate-400 hover:text-white text-xs font-black"
+                >
+                  ✕
+                </button>
+              </div>
+              {activeWaypointCard.desc && (
+                <p className="text-[11px] text-slate-300 leading-snug">{activeWaypointCard.desc}</p>
+              )}
+              <div className="text-[10px] font-mono text-purple-300/80">
+                km {activeWaypointCard.distFromStartKm.toFixed(1)}
+              </div>
+            </div>
+          )}
+
+          {/* Banner Comparação Fantasma Ativa */}
+          {ghostSession && ghostPoint && currentPoint && (
+            <div className="absolute bottom-12 left-3 z-10 bg-purple-950/95 border border-purple-500 rounded-xl px-3 py-1.5 text-[11px] font-bold text-purple-200 flex items-center gap-2.5 shadow-lg">
+              <span>👻 Fantasma: {ghostSession.title}</span>
+              <span className="font-mono text-white">
+                {ghostPoint.speedKmh} km/h ({currentPoint.speedKmh - ghostPoint.speedKmh >= 0 ? '+' : ''}
+                {currentPoint.speedKmh - ghostPoint.speedKmh} km/h)
+              </span>
+              <button
+                type="button"
+                onClick={() => setGhostSessionId(null)}
+                className="text-purple-300 hover:text-white font-black"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {/* Legenda compacta da escala de cores + aura travagem/aceleração */}
+          <div className="absolute bottom-3 left-3 z-10 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-300 flex flex-wrap items-center gap-2.5 shadow-lg">
             {colorMode === 'lean' ? (
               <>
                 <span className="flex items-center gap-1">
@@ -970,15 +1347,20 @@ export default function App() {
                 </span>
               </>
             )}
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-400">
+              Aura: <span className="text-emerald-400">Acel.</span> /{' '}
+              <span className="text-rose-400">Travagem</span>
+            </span>
           </div>
         </main>
       </div>
 
-      {/* Consola Inferior estilo NVR / Videovigilância: Timeline + Telemetria Sincronizada */}
+      {/* Consola Inferior: Gráfico de Perfil Interativo + Controlos + Mostradores */}
       {activeSession && currentPoint && (
         <section className="bg-slate-900 border-t border-slate-800 p-2.5 sm:p-3 space-y-2.5 z-30 shrink-0">
-          {/* Linha 1: Barra de progresso interativa (Scrubber) com marcadores de picos */}
-          <div className="space-y-1">
+          {/* Linha 1: Cabeçalho temporal + Gráfico Interativo de Velocidade e Altitude */}
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-amber-400" />
@@ -993,24 +1375,20 @@ export default function App() {
               </span>
             </div>
 
-            <div className="relative flex items-center h-6">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, activeSession.points.length - 1)}
-                value={currentIndex}
-                onChange={(e) => {
-                  setIsPlaying(false);
-                  setCurrentIndex(Number(e.target.value));
-                }}
-                className="w-full accent-amber-400 cursor-pointer h-2 bg-slate-800 rounded-lg"
-              />
-            </div>
+            <TelemetryTimeline
+              points={activeSession.points}
+              currentIndex={currentIndex}
+              waypoints={activeSession.waypoints}
+              topCorners={activeSession.topCorners}
+              onSeek={(idx) => {
+                setIsPlaying(false);
+                setCurrentIndex(idx);
+              }}
+            />
           </div>
 
-          {/* Linha 2: Controlos de Reprodução (Play, Velocidade 1x..20x, Saltar Picos) + Mostradores */}
+          {/* Linha 2: Controlos de Reprodução + Highlights + Mostradores */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
-            {/* Controlos NVR */}
             <div className="lg:col-span-5 flex flex-wrap items-center justify-between sm:justify-start gap-1.5">
               <button
                 type="button"
@@ -1050,15 +1428,39 @@ export default function App() {
                 <SkipForward className="w-4 h-4" />
               </button>
 
-              {/* Seletor de Velocidade de Reprodução (1x, 2x, 5x, 10x, 20x) */}
+              {/* Modo Highlights Automático */}
+              <button
+                type="button"
+                onClick={() => {
+                  setHighlightsMode((h) => !h);
+                  if (!isPlaying) {
+                    if (currentIndex >= activeSession.points.length - 1) setCurrentIndex(0);
+                    setIsPlaying(true);
+                  }
+                }}
+                className={`px-2.5 py-2 rounded-xl border text-[11px] font-black flex items-center gap-1 transition-all ${
+                  highlightsMode
+                    ? 'bg-purple-500 border-purple-300 text-slate-950 shadow-md'
+                    : 'bg-slate-950 border-slate-800 text-purple-300 hover:border-purple-500'
+                }`}
+                title="Acelera nas retas e abranda automaticamente nas curvas e picos de velocidade"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Highlights</span>
+              </button>
+
+              {/* Seletor de Velocidade Manual */}
               <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 gap-0.5">
                 {[1, 2, 5, 10, 20].map((rate) => (
                   <button
                     key={rate}
                     type="button"
-                    onClick={() => setPlaybackRate(rate)}
+                    onClick={() => {
+                      setHighlightsMode(false);
+                      setPlaybackRate(rate);
+                    }}
                     className={`px-2 py-1 rounded-lg text-[11px] font-black ${
-                      playbackRate === rate
+                      !highlightsMode && playbackRate === rate
                         ? 'bg-sky-400 text-slate-950'
                         : 'text-slate-400 hover:text-white'
                     }`}
@@ -1069,7 +1471,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Mostradores Telemetria em Tempo Real */}
+            {/* Mostradores Telemetria */}
             <div className="lg:col-span-7 grid grid-cols-3 gap-2">
               {/* Velocímetro */}
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2.5 flex items-center justify-between">
@@ -1090,11 +1492,13 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Horizonte / Inclinação */}
+              {/* Horizonte / Inclinação + Força G */}
               <LeanHorizonGauge
                 leanDeg={currentPoint.leanDeg}
                 maxLeftDeg={activeSession.maxLeanLeftDeg}
                 maxRightDeg={activeSession.maxLeanRightDeg}
+                gLongitudinal={currentPoint.gLongitudinal}
+                gLateral={currentPoint.gLateral}
               />
 
               {/* Altitude & Rumo */}
@@ -1108,9 +1512,14 @@ export default function App() {
                     {currentPoint.ele !== null ? `${currentPoint.ele} m` : '-- m'}
                   </div>
                 </div>
-                <div className="text-[10px] font-bold text-slate-400 flex items-center gap-1 mt-1">
-                  <Compass className="w-3 h-3 text-amber-400" />
-                  <span>Rumo {currentPoint.headingDeg}°</span>
+                <div className="text-[10px] font-bold text-slate-400 flex items-center justify-between gap-1 mt-1">
+                  <span className="flex items-center gap-1">
+                    <Compass className="w-3 h-3 text-amber-400" />
+                    {currentPoint.headingDeg}°
+                  </span>
+                  {activeSession.elevGainM > 0 && (
+                    <span className="text-emerald-400/90">+{activeSession.elevGainM}m</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -1118,7 +1527,12 @@ export default function App() {
         </section>
       )}
 
-      {/* Modal de Ligação Direta ao Google Drive */}
+      {/* Modal Cartão de Resumo PNG */}
+      {shareModalOpen && activeSession && (
+        <ShareSummaryModal session={activeSession} onClose={() => setShareModalOpen(false)} />
+      )}
+
+      {/* Modal Google Drive */}
       {driveModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 w-full max-w-lg space-y-4 shadow-2xl">

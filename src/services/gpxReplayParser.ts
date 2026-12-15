@@ -9,6 +9,30 @@ export interface ReplayPoint {
   leanDeg: number;
   headingDeg: number;
   distFromStartKm: number;
+  gLongitudinal: number; // + aceleração, - travagem (em G)
+  gLateral: number;      // + direita, - esquerda (em G)
+}
+
+export interface ReplayWaypoint {
+  id: string;
+  lat: number;
+  lng: number;
+  name: string;
+  desc: string;
+  sym: string;
+  nearestPointIndex: number;
+  distFromStartKm: number;
+}
+
+export interface ReplayCorner {
+  rank: number;
+  pointIndex: number;
+  lat: number;
+  lng: number;
+  leanDeg: number;
+  side: 'Esq' | 'Dir';
+  speedKmh: number;
+  distFromStartKm: number;
 }
 
 export interface ReplaySession {
@@ -30,7 +54,11 @@ export interface ReplaySession {
   maxLeanRightDeg: number;
   maxLeanRightIndex: number;
   maxEleM: number | null;
+  minEleM: number | null;
+  elevGainM: number;
   points: ReplayPoint[];
+  waypoints: ReplayWaypoint[];
+  topCorners: ReplayCorner[];
   rawXml?: string;
 }
 
@@ -71,6 +99,40 @@ function extrairNumeroTag(pt: Element, localNames: string[]): number | null {
     }
   }
   return null;
+}
+
+function detetarTopCurvas(points: ReplayPoint[]): ReplayCorner[] {
+  const candidates: Array<{ idx: number; absLean: number }> = [];
+  for (let i = 1; i < points.length - 1; i++) {
+    const cur = Math.abs(points[i].leanDeg);
+    const prev = Math.abs(points[i - 1].leanDeg);
+    const next = Math.abs(points[i + 1].leanDeg);
+    if (cur >= 20 && cur >= prev && cur >= next) {
+      candidates.push({ idx: i, absLean: cur });
+    }
+  }
+
+  candidates.sort((a, b) => b.absLean - a.absLean);
+
+  const selected: ReplayCorner[] = [];
+  for (const cand of candidates) {
+    if (selected.length >= 5) break;
+    const pt = points[cand.idx];
+    const tooClose = selected.some((s) => Math.abs(s.distFromStartKm - pt.distFromStartKm) < 0.25);
+    if (!tooClose) {
+      selected.push({
+        rank: selected.length + 1,
+        pointIndex: cand.idx,
+        lat: pt.lat,
+        lng: pt.lng,
+        leanDeg: Math.abs(pt.leanDeg),
+        side: pt.leanDeg < 0 ? 'Esq' : 'Dir',
+        speedKmh: pt.speedKmh,
+        distFromStartKm: pt.distFromStartKm,
+      });
+    }
+  }
+  return selected;
 }
 
 export function parseGPXForReplay(
@@ -118,7 +180,6 @@ export function parseGPXForReplay(
       const timeMs = Number.isFinite(parsedTime) ? parsedTime : fallbackStartMs + idx * 2000;
       const timestampISO = new Date(timeMs).toISOString();
 
-      // Speed: check `<motoatlas:speed_kmh>`, then `<speed>` / `<gpxtpx:speed>` (m/s), then `<cmt>`
       let speedKmh = extrairNumeroTag(pt, ['speed_kmh']);
       if (speedKmh === null) {
         const speedMs = extrairNumeroTag(pt, ['speed']);
@@ -127,7 +188,6 @@ export function parseGPXForReplay(
         }
       }
 
-      // Lean angle: check `<motoatlas:lean_deg>` or `<cmt>` ("| Inclinação: 28° Esq")
       let leanDeg = extrairNumeroTag(pt, ['lean_deg']);
       const cmtText = pt.querySelector('cmt')?.textContent || '';
       if (speedKmh === null && cmtText) {
@@ -164,32 +224,54 @@ export function parseGPXForReplay(
     let maxLeanRightDeg = 0;
     let maxLeanRightIndex = 0;
     let maxEleM: number | null = null;
+    let minEleM: number | null = null;
+    let elevGainM = 0;
     let sumSpeed = 0;
+
+    // Primeira passagem para velocidades base
+    const baseSpeeds: number[] = [];
+    for (let i = 0; i < rawPoints.length; i++) {
+      let spd = rawPoints[i].speedKmh;
+      if (spd === null) {
+        if (i > 0) {
+          const prev = rawPoints[i - 1];
+          const segM = haversineMeters(prev.lat, prev.lng, rawPoints[i].lat, rawPoints[i].lng);
+          const dtSec = Math.max(0.5, (rawPoints[i].timeMs - prev.timeMs) / 1000);
+          spd = Math.min(260, Math.round((segM / dtSec) * 3.6));
+        } else {
+          spd = 0;
+        }
+      }
+      baseSpeeds.push(spd);
+    }
 
     const points: ReplayPoint[] = rawPoints.map((rp, i) => {
       let segMeters = 0;
       let headingDeg = 0;
+      let gLong = 0;
 
       if (i > 0) {
         const prev = rawPoints[i - 1];
         segMeters = haversineMeters(prev.lat, prev.lng, rp.lat, rp.lng);
         distAccumMeters += segMeters;
         headingDeg = calcularRumoGraus(prev.lat, prev.lng, rp.lat, rp.lng);
+
+        const dtSec = Math.max(0.5, (rp.timeMs - prev.timeMs) / 1000);
+        const dvMs = (baseSpeeds[i] - baseSpeeds[i - 1]) / 3.6;
+        gLong = Number(Math.max(-1.2, Math.min(1.2, dvMs / dtSec / 9.81)).toFixed(2));
+
+        if (rp.ele !== null && prev.ele !== null && rp.ele > prev.ele) {
+          elevGainM += rp.ele - prev.ele;
+        }
       } else if (rawPoints.length > 1) {
         headingDeg = calcularRumoGraus(rp.lat, rp.lng, rawPoints[1].lat, rawPoints[1].lng);
       }
 
-      let speedKmh = rp.speedKmh;
-      if (speedKmh === null) {
-        if (i > 0) {
-          const dtSec = Math.max(0.5, (rp.timeMs - rawPoints[i - 1].timeMs) / 1000);
-          speedKmh = Math.min(260, Math.round((segMeters / dtSec) * 3.6));
-        } else {
-          speedKmh = 0;
-        }
-      }
-
+      const speedKmh = baseSpeeds[i];
       const leanDeg = rp.leanDeg !== null ? Math.round(rp.leanDeg) : 0;
+      // Força G lateral estimada a partir do ângulo de inclinação: tan(theta)
+      const clampedRad = (Math.max(-55, Math.min(55, leanDeg)) * Math.PI) / 180;
+      const gLat = Number(Math.max(-1.3, Math.min(1.3, Math.tan(clampedRad))).toFixed(2));
 
       if (speedKmh > maxSpeedKmh) {
         maxSpeedKmh = speedKmh;
@@ -203,8 +285,9 @@ export function parseGPXForReplay(
         maxLeanRightDeg = leanDeg;
         maxLeanRightIndex = i;
       }
-      if (rp.ele !== null && (maxEleM === null || rp.ele > maxEleM)) {
-        maxEleM = rp.ele;
+      if (rp.ele !== null) {
+        if (maxEleM === null || rp.ele > maxEleM) maxEleM = rp.ele;
+        if (minEleM === null || rp.ele < minEleM) minEleM = rp.ele;
       }
       sumSpeed += speedKmh;
 
@@ -219,9 +302,49 @@ export function parseGPXForReplay(
         leanDeg,
         headingDeg,
         distFromStartKm: Number((distAccumMeters / 1000).toFixed(2)),
+        gLongitudinal: gLong,
+        gLateral: gLat,
       };
     });
 
+    // Extrair Waypoints (<wpt>) do GPX (paragens, miradouros, radares, incidentes)
+    const wptEls = Array.from(doc.querySelectorAll('wpt'));
+    const waypoints: ReplayWaypoint[] = [];
+    wptEls.forEach((wEl, wIdx) => {
+      const wLat = parseFloat(wEl.getAttribute('lat') || '');
+      const wLng = parseFloat(wEl.getAttribute('lon') || '');
+      if (!Number.isFinite(wLat) || !Number.isFinite(wLng)) return;
+      const name = wEl.querySelector('name')?.textContent?.trim() || `Ponto ${wIdx + 1}`;
+      const desc =
+        wEl.querySelector('desc')?.textContent?.trim() ||
+        wEl.querySelector('cmt')?.textContent?.trim() ||
+        '';
+      const sym = wEl.querySelector('sym')?.textContent?.trim() || 'pin';
+
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < points.length; i++) {
+        const d = haversineMeters(wLat, wLng, points[i].lat, points[i].lng);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      if (bestDist <= 600) {
+        waypoints.push({
+          id: `wpt_${wIdx}_${bestIdx}`,
+          lat: wLat,
+          lng: wLng,
+          name,
+          desc,
+          sym,
+          nearestPointIndex: bestIdx,
+          distFromStartKm: points[bestIdx].distFromStartKm,
+        });
+      }
+    });
+
+    const topCorners = detetarTopCurvas(points);
     const startTimeISO = points[0].timestampISO;
     const endTimeISO = points[points.length - 1].timestampISO;
     const durationSec = Math.max(
@@ -230,7 +353,9 @@ export function parseGPXForReplay(
     );
 
     return {
-      id: driveFileId ? `drive_${driveFileId}` : `gpx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: driveFileId
+        ? `drive_${driveFileId}`
+        : `gpx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       fileName,
       title,
       source,
@@ -248,7 +373,11 @@ export function parseGPXForReplay(
       maxLeanRightDeg,
       maxLeanRightIndex,
       maxEleM,
+      minEleM,
+      elevGainM: Math.round(elevGainM),
       points,
+      waypoints,
+      topCorners,
       rawXml: xmlText,
     };
   } catch {
@@ -256,13 +385,8 @@ export function parseGPXForReplay(
   }
 }
 
-/**
- * Gera uma gravação de demonstração realista na Serra de Sintra / Cabo da Roca
- * com velocidade, altitude e ângulos de inclinação esquerda/direita para testar o leitor de imediato.
- */
 export function gerarSessaoDemonstracaoSintra(): ReplaySession {
   const waypoints: Array<[number, number, number, number, number]> = [
-    // [lat, lng, ele, speedKmh, leanDeg]
     [38.7975, -9.3906, 215, 52, 0],
     [38.7958, -9.3942, 240, 64, -18],
     [38.7939, -9.3978, 275, 58, 26],
@@ -305,8 +429,12 @@ export function gerarSessaoDemonstracaoSintra(): ReplaySession {
   }
 
   const demoXml = `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="MotoAtlas Solo Premium v2.6.8" xmlns="http://www.topografix.com/GPX/1/1" xmlns:motoatlas="https://motoatlas.app/xmlschemas/v1">
+<gpx version="1.1" creator="MotoAtlas Solo Premium v2.7.0" xmlns="http://www.topografix.com/GPX/1/1" xmlns:motoatlas="https://motoatlas.app/xmlschemas/v1">
   <metadata><name>Demo Serra de Sintra → Cabo da Roca</name></metadata>
+  <wpt lat="38.7975" lon="-9.3906"><name>Partida • Vila de Sintra</name><desc>Início da subida da serra</desc></wpt>
+  <wpt lat="38.7874" lon="-9.4102"><name>Curva Técnica da Peninha</name><desc>Gancho fechado a 41° de inclinação</desc></wpt>
+  <wpt lat="38.7861" lon="-9.4158"><name>Miradouro Alto da Serra</name><desc>Ponto mais alto do percurso (405 m)</desc></wpt>
+  <wpt lat="38.7804" lon="-9.4908"><name>Chegada • Cabo da Roca</name><desc>Ponto mais ocidental da Europa continental</desc></wpt>
   <trk><name>Demo Serra de Sintra → Cabo da Roca</name><trkseg>${xmlPts.join('')}</trkseg></trk>
 </gpx>`;
 
