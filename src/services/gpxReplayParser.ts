@@ -254,7 +254,22 @@ export function parseGPXForReplay(
         const prev = rawPoints[i - 1];
         segMeters = haversineMeters(prev.lat, prev.lng, rp.lat, rp.lng);
         distAccumMeters += segMeters;
-        headingDeg = calcularRumoGraus(prev.lat, prev.lng, rp.lat, rp.lng);
+
+        // Janela de avanço (~28m) para evitar ruído GPS ponto-a-ponto no rumo
+        let targetIdx = i;
+        let lookAheadDist = 0;
+        while (targetIdx < rawPoints.length - 1 && lookAheadDist < 28) {
+          lookAheadDist += haversineMeters(
+            rawPoints[targetIdx].lat,
+            rawPoints[targetIdx].lng,
+            rawPoints[targetIdx + 1].lat,
+            rawPoints[targetIdx + 1].lng
+          );
+          targetIdx++;
+        }
+        const refFrom = i > 1 ? rawPoints[i - 1] : rp;
+        const refTo = targetIdx > i ? rawPoints[targetIdx] : rp;
+        headingDeg = calcularRumoGraus(refFrom.lat, refFrom.lng, refTo.lat, refTo.lng);
 
         const dtSec = Math.max(0.5, (rp.timeMs - prev.timeMs) / 1000);
         const dvMs = (baseSpeeds[i] - baseSpeeds[i - 1]) / 3.6;
@@ -345,6 +360,18 @@ export function parseGPXForReplay(
     });
 
     const topCorners = detetarTopCurvas(points);
+    // Suavização circular do rumo (EMA) para eliminar trepidação residual na câmara 3D
+    let smoothSin = Math.sin((points[0].headingDeg * Math.PI) / 180);
+    let smoothCos = Math.cos((points[0].headingDeg * Math.PI) / 180);
+    const alpha = 0.28;
+    for (let i = 1; i < points.length; i++) {
+      const rad = (points[i].headingDeg * Math.PI) / 180;
+      smoothSin = alpha * Math.sin(rad) + (1 - alpha) * smoothSin;
+      smoothCos = alpha * Math.cos(rad) + (1 - alpha) * smoothCos;
+      const deg = (Math.round((Math.atan2(smoothSin, smoothCos) * 180) / Math.PI) + 360) % 360;
+      points[i].headingDeg = deg;
+    }
+
     const startTimeISO = points[0].timestampISO;
     const endTimeISO = points[points.length - 1].timestampISO;
     const durationSec = Math.max(

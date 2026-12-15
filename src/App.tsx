@@ -231,6 +231,7 @@ export default function App() {
   const motoArrowRef = useRef<HTMLDivElement | null>(null);
   const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const peakMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const smoothedBearingRef = useRef<number | null>(null);
 
   useEffect(() => {
     try {
@@ -693,13 +694,16 @@ export default function App() {
     if (!map) return;
     if (camera3D) {
       setFollowCamera(true);
+      const initialBearing = currentPoint?.headingDeg || 0;
+      smoothedBearingRef.current = initialBearing;
       map.easeTo({
-        pitch: 58,
-        bearing: currentPoint?.headingDeg || 0,
+        pitch: 55,
+        bearing: initialBearing,
         zoom: Math.max(map.getZoom(), 15),
         duration: 500,
       });
     } else {
+      smoothedBearingRef.current = null;
       map.easeTo({
         pitch: 0,
         bearing: 0,
@@ -708,7 +712,7 @@ export default function App() {
     }
   }, [camera3D]);
 
-  // Mover marcador da mota (com aura de travagem/aceleração), marcador Fantasma e Câmara 3D
+  // Mover marcador da mota (com aura de travagem/aceleração), marcador Fantasma e Câmara 3D Estabilizada
   useEffect(() => {
     const map = mapRef.current;
     const marker = motoMarkerRef.current;
@@ -716,12 +720,30 @@ export default function App() {
 
     marker.setLngLat([currentPoint.lng, currentPoint.lat]);
 
+    // Calcular rumo amortecido da câmara 3D (interpolação angular pelo caminho mais curto + zona morta de 2.5°)
+    let activeCamBearing = currentPoint.headingDeg;
+    if (camera3D) {
+      if (smoothedBearingRef.current === null) {
+        smoothedBearingRef.current = currentPoint.headingDeg;
+      } else {
+        const diff = ((currentPoint.headingDeg - smoothedBearingRef.current + 540) % 360) - 180;
+        if (Math.abs(diff) > 2.5) {
+          const damping = isPlaying ? 0.14 : 0.35;
+          smoothedBearingRef.current = (smoothedBearingRef.current + diff * damping + 360) % 360;
+        }
+      }
+      activeCamBearing = smoothedBearingRef.current;
+    }
+
     const hudContainer = document.getElementById('moto-hud-container');
     const bikeGroup = document.getElementById('moto-bike-group');
     const aura = document.getElementById('moto-aura');
 
     if (hudContainer && bikeGroup && aura) {
-      const bearingRot = camera3D ? 0 : currentPoint.headingDeg;
+      // Em 3D estabilizado, o HUD absorve a diferença residual entre o rumo instantâneo e a câmara
+      const bearingRot = camera3D
+        ? ((currentPoint.headingDeg - activeCamBearing + 540) % 360) - 180
+        : currentPoint.headingDeg;
       hudContainer.style.transform = `rotate(${bearingRot}deg)`;
       bikeGroup.style.transform = `rotate(${currentPoint.leanDeg}deg)`;
 
@@ -759,11 +781,19 @@ export default function App() {
     }
 
     if (followCamera) {
-      map.easeTo({
-        center: [currentPoint.lng, currentPoint.lat],
-        ...(camera3D ? { bearing: currentPoint.headingDeg, pitch: 58 } : {}),
-        duration: isPlaying ? 140 : 300,
-      });
+      if (isPlaying) {
+        // Atualização direta sem conflitos de fila de animação durante o replay
+        map.jumpTo({
+          center: [currentPoint.lng, currentPoint.lat],
+          ...(camera3D ? { bearing: activeCamBearing, pitch: 55 } : {}),
+        });
+      } else {
+        map.easeTo({
+          center: [currentPoint.lng, currentPoint.lat],
+          ...(camera3D ? { bearing: activeCamBearing, pitch: 55 } : {}),
+          duration: 280,
+        });
+      }
     }
   }, [currentPoint, ghostPoint, followCamera, camera3D, isPlaying]);
 
