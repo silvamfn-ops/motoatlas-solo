@@ -608,14 +608,31 @@ export default function App() {
 
     const el = document.createElement('div');
     el.style.cssText =
-      'width:38px;height:38px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 20px rgba(245,158,11,0.95);display:flex;align-items:center;justify-content:center;transition:background-color 0.2s, box-shadow 0.2s;';
-    const arrow = document.createElement('div');
-    arrow.innerHTML = '▲';
-    arrow.style.cssText =
-      'color:#020617;font-size:16px;font-weight:900;line-height:1;transition:transform 0.15s linear;';
-    el.appendChild(arrow);
+      'width:56px;height:56px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.8));cursor:pointer;z-index:100;';
+    el.innerHTML = `
+      <div id="moto-hud-container" style="position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;transition:transform 0.12s linear;">
+        <div id="moto-aura" style="position:absolute;inset:-4px;border-radius:50%;background:radial-gradient(circle, rgba(245,158,11,0.4) 0%, rgba(245,158,11,0) 72%);transition:all 0.2s ease;"></div>
+        <svg viewBox="0 0 64 64" style="width:100%;height:100%;overflow:visible;">
+          <circle cx="32" cy="32" r="24" fill="rgba(15,23,42,0.88)" stroke="rgba(245,158,11,0.45)" stroke-width="1.5" />
+          <circle cx="32" cy="32" r="20" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="2 3" />
+          <polygon points="32,3 27,9 37,9" fill="#f59e0b" />
+          <g id="moto-bike-group" style="transform-origin:32px 32px;transition:transform 0.12s ease-out;">
+            <rect x="30" y="42" width="4" height="12" rx="2" fill="#0f172a" stroke="#64748b" stroke-width="1" />
+            <line x1="28" y1="44" x2="28" y2="49" stroke="#94a3b8" stroke-width="1.5" />
+            <line x1="34" y1="45" x2="35" y2="50" stroke="#f43f5e" stroke-width="1.2" />
+            <path d="M 27,24 C 27,15 30,13 32,13 C 34,13 37,15 37,24 C 37,30 35,34 35,42 L 29,42 C 29,34 27,30 27,24 Z" fill="#f59e0b" stroke="#ffffff" stroke-width="1.2" />
+            <path d="M 29,32 L 35,32 L 34,40 L 30,40 Z" fill="#1e293b" />
+            <ellipse cx="32" cy="23" rx="3.5" ry="5" fill="#d97706" />
+            <line x1="22" y1="18" x2="42" y2="18" stroke="#1e293b" stroke-width="2.2" stroke-linecap="round" />
+            <circle cx="21" cy="18" r="1.5" fill="#f59e0b" />
+            <circle cx="43" cy="18" r="1.5" fill="#f59e0b" />
+            <rect x="30" y="10" width="4" height="10" rx="1.8" fill="#0f172a" stroke="#64748b" stroke-width="1" />
+            <path d="M 29,15 L 32,12 L 35,15 Z" fill="rgba(56,189,248,0.8)" />
+          </g>
+        </svg>
+      </div>
+    `;
     motoOuterElRef.current = el;
-    motoArrowRef.current = arrow;
 
     const marker = new maplibregl.Marker({ element: el })
       .setLngLat(initialPt ? [initialPt.lng, initialPt.lat] : [-9.3906, 38.7975])
@@ -699,23 +716,28 @@ export default function App() {
 
     marker.setLngLat([currentPoint.lng, currentPoint.lat]);
 
-    // Aura dinâmica de travagem (vermelho) / aceleração (verde) / cruzeiro (âmbar)
-    if (motoOuterElRef.current) {
-      if (currentPoint.gLongitudinal <= -0.18) {
-        motoOuterElRef.current.style.background = '#f43f5e';
-        motoOuterElRef.current.style.boxShadow = '0 0 24px rgba(244, 63, 94, 0.95)';
-      } else if (currentPoint.gLongitudinal >= 0.18) {
-        motoOuterElRef.current.style.background = '#10b981';
-        motoOuterElRef.current.style.boxShadow = '0 0 24px rgba(16, 185, 129, 0.95)';
-      } else {
-        motoOuterElRef.current.style.background = '#f59e0b';
-        motoOuterElRef.current.style.boxShadow = '0 0 20px rgba(245, 158, 11, 0.95)';
-      }
-    }
+    const hudContainer = document.getElementById('moto-hud-container');
+    const bikeGroup = document.getElementById('moto-bike-group');
+    const aura = document.getElementById('moto-aura');
 
-    if (motoArrowRef.current) {
-      const rot = camera3D ? 0 : currentPoint.headingDeg;
-      motoArrowRef.current.style.transform = `rotate(${rot}deg)`;
+    if (hudContainer && bikeGroup && aura) {
+      const bearingRot = camera3D ? 0 : currentPoint.headingDeg;
+      hudContainer.style.transform = `rotate(${bearingRot}deg)`;
+      bikeGroup.style.transform = `rotate(${currentPoint.leanDeg}deg)`;
+
+      if (currentPoint.gLongitudinal <= -0.18) {
+        aura.style.background =
+          'radial-gradient(circle, rgba(244,63,94,0.65) 0%, rgba(244,63,94,0) 75%)';
+        aura.style.transform = 'scale(1.25)';
+      } else if (currentPoint.gLongitudinal >= 0.18) {
+        aura.style.background =
+          'radial-gradient(circle, rgba(16,185,129,0.6) 0%, rgba(16,185,129,0) 75%)';
+        aura.style.transform = 'scale(1.2)';
+      } else {
+        aura.style.background =
+          'radial-gradient(circle, rgba(245,158,11,0.4) 0%, rgba(245,158,11,0) 72%)';
+        aura.style.transform = 'scale(1)';
+      }
     }
 
     // Marcador da Mota Fantasma
