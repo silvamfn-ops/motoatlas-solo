@@ -372,12 +372,25 @@ export default function App() {
   const [taraInclinacaoGraus, setTaraInclinacaoGraus] = useState<number>(() =>
     Number(localStorage.getItem('motoatlas_tara_inclinacao') || 0)
   );
+  const [alertaInclinacaoAtivo, setAlertaInclinacaoAtivo] = useState<boolean>(() => {
+    const saved = localStorage.getItem('motoatlas_alerta_inclinacao_ativo');
+    return saved === null ? true : saved === 'true';
+  });
+  const [limiarAlertaInclinacao, setLimiarAlertaInclinacao] = useState<number>(() =>
+    Number(localStorage.getItem('motoatlas_limiar_alerta_inclinacao') || 40)
+  );
+  const [alertaInclinacaoBanner, setAlertaInclinacaoBanner] = useState<{
+    graus: number;
+    lado: 'ESQ' | 'DIR';
+  } | null>(null);
   const [maxInclinacaoSessao, setMaxInclinacaoSessao] = useState<{ esq: number; dir: number }>({
     esq: 0,
     dir: 0,
   });
   const inclinacaoBrutaRef = useRef<number>(0);
   const inclinacaoAtualRef = useRef<number>(0);
+  const estavaAcimaLimiarInclRef = useRef<boolean>(false);
+  const ultimoAlertaInclMsRef = useRef<number>(0);
   const [precisaoGpsMetros, setPrecisaoGpsMetros] = useState<number | null>(null);
   const [destino, setDestino] = useState<LocalPonto | null>(null);
   const [paragemIntermedia, setParagemIntermedia] = useState<LocalPonto | null>(null);
@@ -1037,11 +1050,35 @@ export default function App() {
     }
   };
 
+  const tocarBeepAlertaInclinacao = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(1174, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.28);
+      setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 340);
+    } catch {}
+  }, []);
+
   const calibrarZeroInclinacao = useCallback(() => {
     const novaTara = inclinacaoBrutaRef.current;
     setTaraInclinacaoGraus(novaTara);
     localStorage.setItem('motoatlas_tara_inclinacao', String(novaTara));
     inclinacaoAtualRef.current = 0;
+    estavaAcimaLimiarInclRef.current = false;
+    setAlertaInclinacaoBanner(null);
     setInclinacaoMotaGraus(0);
     setMaxInclinacaoSessao({ esq: 0, dir: 0 });
   }, []);
@@ -1077,14 +1114,34 @@ export default function App() {
           inclinacaoAtualRef.current = suavizado;
           setInclinacaoMotaGraus(arredondado);
 
+          const absGraus = Math.abs(arredondado);
           if (arredondado < -2) {
             setMaxInclinacaoSessao((prev) =>
-              Math.abs(arredondado) > prev.esq ? { ...prev, esq: Math.abs(arredondado) } : prev
+              absGraus > prev.esq ? { ...prev, esq: absGraus } : prev
             );
           } else if (arredondado > 2) {
             setMaxInclinacaoSessao((prev) =>
               arredondado > prev.dir ? { ...prev, dir: arredondado } : prev
             );
+          }
+
+          // Alerta de inclinação limite (ex.: >= 40°) com histerese de 6° para evitar repetições na mesma curva
+          if (alertaInclinacaoAtivo && absGraus >= limiarAlertaInclinacao) {
+            const ladoAtual: 'ESQ' | 'DIR' = arredondado < 0 ? 'ESQ' : 'DIR';
+            setAlertaInclinacaoBanner({ graus: absGraus, lado: ladoAtual });
+            if (!estavaAcimaLimiarInclRef.current && now - ultimoAlertaInclMsRef.current > 5000) {
+              estavaAcimaLimiarInclRef.current = true;
+              ultimoAlertaInclMsRef.current = now;
+              tocarBeepAlertaInclinacao();
+              falarTexto(
+                `Atenção, inclinação ${absGraus} graus à ${ladoAtual === 'ESQ' ? 'esquerda' : 'direita'}.`
+              );
+            }
+          } else if (absGraus < Math.max(15, limiarAlertaInclinacao - 6)) {
+            if (estavaAcimaLimiarInclRef.current) {
+              estavaAcimaLimiarInclRef.current = false;
+              setAlertaInclinacaoBanner(null);
+            }
           }
         }
       }
@@ -1113,7 +1170,14 @@ export default function App() {
       window.removeEventListener('deviceorientationabsolute' as any, handleOrientation, true);
       window.removeEventListener('deviceorientation', handleOrientation, true);
     };
-  }, [appEncerrada, taraInclinacaoGraus]);
+  }, [
+    appEncerrada,
+    taraInclinacaoGraus,
+    alertaInclinacaoAtivo,
+    limiarAlertaInclinacao,
+    tocarBeepAlertaInclinacao,
+    falarTexto,
+  ]);
 
   // Monitorização contínua GPS + Heading + Altitude + Odómetro + Blackbox
   useEffect(() => {
@@ -3145,7 +3209,7 @@ export default function App() {
                 </div>
 
                 {/* Sensor de Inclinação da Mota (Lean Angle) & Calibração 0° */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                <div className="space-y-2 pt-2 border-t border-slate-800/80">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-extrabold text-slate-200 block">
                       Inclinação da Mota (Lean Angle) • Gravado no GPX
@@ -3170,6 +3234,47 @@ export default function App() {
                     >
                       Calibrar 0° (Mota Direita)
                     </button>
+                  </div>
+
+                  {/* Alerta Sonoro & Visual de Inclinação Limite */}
+                  <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !alertaInclinacaoAtivo;
+                        setAlertaInclinacaoAtivo(next);
+                        localStorage.setItem('motoatlas_alerta_inclinacao_ativo', String(next));
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-extrabold text-[11px] border ${
+                        alertaInclinacaoAtivo
+                          ? 'bg-rose-600/25 border-rose-500 text-rose-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {alertaInclinacaoAtivo ? `🔔 Alerta ≥ ${limiarAlertaInclinacao}°` : '🔕 Alerta Off'}
+                    </button>
+
+                    <div className="flex items-center gap-1">
+                      {[35, 40, 45].map((deg) => (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() => {
+                            setLimiarAlertaInclinacao(deg);
+                            setAlertaInclinacaoAtivo(true);
+                            localStorage.setItem('motoatlas_limiar_alerta_inclinacao', String(deg));
+                            localStorage.setItem('motoatlas_alerta_inclinacao_ativo', 'true');
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-black border ${
+                            limiarAlertaInclinacao === deg && alertaInclinacaoAtivo
+                              ? 'bg-amber-400 border-amber-300 text-slate-950'
+                              : 'bg-slate-900 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {deg}°
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -3786,7 +3891,7 @@ export default function App() {
                 type="submit"
                 className="px-6 py-3 rounded-xl text-sm font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 min-h-[48px] shadow-lg"
               >
-                Guardar (v2.6.7)
+                Guardar (v2.6.8)
               </button>
             </div>
           </div>
@@ -3910,7 +4015,7 @@ export default function App() {
                   type="submit"
                   className="py-2.5 px-3 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg"
                 >
-                  Guardar (v2.6.7)
+                  Guardar (v2.6.8)
                 </button>
               </div>
             </div>
@@ -4997,6 +5102,47 @@ export default function App() {
                 )}
               </div>
 
+              {/* Indicador em Tempo Real de Inclinação da Mota (Lean Angle) + Alerta >= 40° + Tara 0° */}
+              <div
+                className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 border transition-colors ${
+                  alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
+                    ? 'bg-rose-950/95 border-rose-500 animate-pulse'
+                    : 'bg-slate-950/90 border-slate-800'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    {alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
+                      ? '⚠️ LIMITE:'
+                      : 'Inclinação:'}
+                  </span>
+                  <span
+                    className={`text-xs font-black ${
+                      alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
+                        ? 'text-rose-200'
+                        : 'text-amber-300'
+                    }`}
+                  >
+                    {Math.abs(inclinacaoMotaGraus)}°{' '}
+                    {inclinacaoMotaGraus < -1 ? 'ESQ' : inclinacaoMotaGraus > 1 ? 'DIR' : '0°'}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400 truncate">
+                    (Máx {maxInclinacaoSessao.esq}°E / {maxInclinacaoSessao.dir}°D)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void ativarBussolaDispositivo();
+                    calibrarZeroInclinacao();
+                  }}
+                  title="Definir posição atual da mota como 0°"
+                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-sky-300 shrink-0"
+                >
+                  Zero 0°
+                </button>
+              </div>
+
               {/* Botões Rápidos com Luvas */}
               <div className={`grid ${radaresPessoais.length > 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                 <button
@@ -5147,13 +5293,27 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Indicador em Tempo Real de Inclinação da Mota (Lean Angle) + Tara 0° */}
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+              {/* Indicador em Tempo Real de Inclinação da Mota (Lean Angle) + Alerta >= 40° + Tara 0° */}
+              <div
+                className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 border transition-colors ${
+                  alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
+                    ? 'bg-rose-950/95 border-rose-500 animate-pulse'
+                    : 'bg-slate-950/90 border-slate-800'
+                }`}
+              >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Inclinação:
+                    {alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
+                      ? '⚠️ LIMITE:'
+                      : 'Inclinação:'}
                   </span>
-                  <span className="text-xs font-black text-amber-300">
+                  <span
+                    className={`text-xs font-black ${
+                      alertaInclinacaoAtivo && Math.abs(inclinacaoMotaGraus) >= limiarAlertaInclinacao
+                        ? 'text-rose-200'
+                        : 'text-amber-300'
+                    }`}
+                  >
                     {Math.abs(inclinacaoMotaGraus)}°{' '}
                     {inclinacaoMotaGraus < -1 ? 'ESQ' : inclinacaoMotaGraus > 1 ? 'DIR' : '0°'}
                   </span>
