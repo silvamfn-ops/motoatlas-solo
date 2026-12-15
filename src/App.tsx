@@ -278,15 +278,48 @@ export default function App() {
     }
     return {
       version: 8,
+      glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
       sources: {
-        cartoDark: {
-          type: 'raster',
-          tiles: ['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'],
-          tileSize: 256,
-          attribution: '© OpenStreetMap © CARTO',
+        openmaptiles: {
+          type: 'vector',
+          url: 'https://tiles.openfreemap.org/planet',
+          attribution: '© OpenStreetMap • OpenFreeMap',
         },
       },
-      layers: [{ id: 'base-layer', type: 'raster', source: 'cartoDark' }],
+      layers: [
+        { id: 'background', type: 'background', paint: { 'background-color': '#090d16' } },
+        { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', paint: { 'fill-color': '#0f172a' } },
+        { id: 'landuse', type: 'fill', source: 'openmaptiles', 'source-layer': 'landuse', paint: { 'fill-color': '#0d1424', 'fill-opacity': 0.6 } },
+        { id: 'park', type: 'fill', source: 'openmaptiles', 'source-layer': 'park', paint: { 'fill-color': '#0b1922', 'fill-opacity': 0.5 } },
+        { id: 'roads-minor', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['!in', 'class', 'motorway', 'trunk', 'primary'], paint: { 'line-color': '#1e293b', 'line-width': 1 } },
+        { id: 'roads-secondary', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['in', 'class', 'primary', 'trunk'], paint: { 'line-color': '#334155', 'line-width': 1.8 } },
+        { id: 'roads-major', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['==', 'class', 'motorway'], paint: { 'line-color': '#475569', 'line-width': 2.5 } },
+        {
+          id: 'road-labels',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'transportation_name',
+          layout: {
+            'symbol-placement': 'line',
+            'text-field': '{name:latin}',
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 10,
+          },
+          paint: { 'text-color': '#64748b', 'text-halo-color': '#090d16', 'text-halo-width': 1 },
+        },
+        {
+          id: 'place-labels',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'place',
+          layout: {
+            'text-field': '{name:latin}',
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 12,
+          },
+          paint: { 'text-color': '#94a3b8', 'text-halo-color': '#090d16', 'text-halo-width': 1.2 },
+        },
+      ],
     };
   }, []);
 
