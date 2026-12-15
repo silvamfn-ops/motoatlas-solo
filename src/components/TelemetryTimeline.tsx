@@ -1,11 +1,17 @@
 import React, { useMemo, useRef } from 'react';
-import { ReplayCorner, ReplayPoint, ReplayWaypoint } from '../services/gpxReplayParser';
+import {
+  ReplayCorner,
+  ReplayPoint,
+  ReplayStop,
+  ReplayWaypoint,
+} from '../services/gpxReplayParser';
 
 interface TelemetryTimelineProps {
   points: ReplayPoint[];
   currentIndex: number;
   waypoints: ReplayWaypoint[];
   topCorners: ReplayCorner[];
+  stops?: ReplayStop[];
   onSeek: (index: number) => void;
 }
 
@@ -14,6 +20,7 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
   currentIndex,
   waypoints,
   topCorners,
+  stops = [],
   onSeek,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -82,7 +89,24 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
           </linearGradient>
         </defs>
 
-        {/* Área e linha de velocidade */}
+        {/* Faixas sombreadas de paragens detetadas */}
+        {points.length > 1 &&
+          stops.map((st) => {
+            const x1 = (st.startPointIndex / (points.length - 1)) * 1000;
+            const x2 = (st.endPointIndex / (points.length - 1)) * 1000;
+            const w = Math.max(4, x2 - x1);
+            return (
+              <rect
+                key={st.id}
+                x={x1}
+                y="0"
+                width={w}
+                height="64"
+                fill="rgba(244, 63, 94, 0.16)"
+              />
+            );
+          })}
+
         {speedArea && <path d={speedArea} fill="url(#speedGrad)" />}
         {speedPath && (
           <path
@@ -94,7 +118,6 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
           />
         )}
 
-        {/* Linha de perfil de altitude */}
         {elePath && (
           <path
             d={elePath}
@@ -107,10 +130,8 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
           />
         )}
 
-        {/* Região já percorrida (sombreado subtil) */}
         <rect x="0" y="0" width={cursorX} height="64" fill="rgba(245, 158, 11, 0.08)" />
 
-        {/* Cursor vertical */}
         <line
           x1={cursorX}
           y1="0"
@@ -143,6 +164,28 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
           );
         })}
 
+      {/* Pinos clicáveis das Paragens */}
+      {points.length > 1 &&
+        stops.map((st) => {
+          const leftPct = (st.endPointIndex / (points.length - 1)) * 100;
+          const mins = Math.max(1, Math.round(st.durationSec / 60));
+          return (
+            <button
+              key={st.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSeek(st.endPointIndex);
+              }}
+              style={{ left: `${leftPct}%` }}
+              title={`Paragem #${st.index} (${mins} min) • Clicar para saltar o tempo parado`}
+              className="absolute bottom-1 -translate-x-1/2 px-1 h-3 rounded bg-rose-500/90 hover:bg-rose-400 border border-slate-950 text-[8px] font-black text-white flex items-center justify-center shadow"
+            >
+              P{st.index}
+            </button>
+          );
+        })}
+
       {/* Pinos clicáveis dos Waypoints */}
       {points.length > 1 &&
         waypoints.map((w) => {
@@ -162,7 +205,6 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
           );
         })}
 
-      {/* Legenda discreta no canto superior direito */}
       <div className="absolute top-1 right-2 pointer-events-none flex items-center gap-2 text-[9px] font-bold bg-slate-950/75 px-1.5 py-0.5 rounded">
         <span className="text-sky-300">▬ Velocidade</span>
         <span className="text-emerald-300">┄ Altitude</span>

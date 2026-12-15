@@ -28,9 +28,20 @@ import {
   Ghost,
   Box,
   MapPin,
+  Wand2,
+  Download,
+  BarChart3,
+  Video,
+  Square,
+  Coffee,
+  Keyboard,
 } from 'lucide-react';
 import {
+  calcularDistribuicao,
+  detetarParagens,
   gerarSessaoDemonstracaoSintra,
+  gerarXmlGpxDeSessao,
+  limparRuidoGPSSessao,
   parseGPXForReplay,
   ReplayPoint,
   ReplaySession,
@@ -157,18 +168,28 @@ export default function App() {
         const parsed = JSON.parse(saved) as ReplaySession[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           // Garantir retrocompatibilidade com sessões antigas guardadas
-          return parsed.map((s) => ({
-            ...s,
-            minEleM: s.minEleM ?? null,
-            elevGainM: s.elevGainM ?? 0,
-            waypoints: s.waypoints ?? [],
-            topCorners: s.topCorners ?? [],
-            points: s.points.map((p) => ({
+          return parsed.map((s) => {
+            const pts = s.points.map((p) => ({
               ...p,
               gLongitudinal: p.gLongitudinal ?? 0,
               gLateral: p.gLateral ?? 0,
-            })),
-          }));
+            }));
+            const stops = s.stops ?? detetarParagens(pts);
+            const distribution = s.distribution ?? calcularDistribuicao(pts);
+            return {
+              ...s,
+              movingTimeSec: s.movingTimeSec ?? s.durationSec,
+              stoppedTimeSec: s.stoppedTimeSec ?? 0,
+              movingAvgSpeedKmh: s.movingAvgSpeedKmh ?? s.avgSpeedKmh,
+              minEleM: s.minEleM ?? null,
+              elevGainM: s.elevGainM ?? 0,
+              waypoints: s.waypoints ?? [],
+              topCorners: s.topCorners ?? [],
+              stops,
+              distribution,
+              points: pts,
+            };
+          });
         }
       }
     } catch {}
@@ -202,7 +223,13 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [statsModalOpen, setStatsModalOpen] = useState<boolean>(false);
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState<boolean>(false);
   const [activeWaypointCard, setActiveWaypointCard] = useState<ReplayWaypoint | null>(null);
+  const [subStepProgress, setSubStepProgress] = useState<number>(0);
+  const [isRecordingClip, setIsRecordingClip] = useState<boolean>(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
 
   // Integração Google Drive
   const [driveModalOpen, setDriveModalOpen] = useState<boolean>(false);
@@ -254,6 +281,7 @@ export default function App() {
 
   useEffect(() => {
     setCurrentIndex(0);
+    setSubStepProgress(0);
     setIsPlaying(false);
     setActiveWaypointCard(null);
     if (ghostSessionId === activeSessionId) {
@@ -261,11 +289,41 @@ export default function App() {
     }
   }, [activeSessionId]);
 
+  // Ponto interpolado sub-segundo (60 fps sedosos entre pontos GPS consecutivos)
   const currentPoint: ReplayPoint | null = useMemo(() => {
     if (!activeSession || activeSession.points.length === 0) return null;
-    const safeIdx = Math.max(0, Math.min(activeSession.points.length - 1, currentIndex));
-    return activeSession.points[safeIdx];
-  }, [activeSession, currentIndex]);
+    const pts = activeSession.points;
+    const safeIdx = Math.max(0, Math.min(pts.length - 1, currentIndex));
+    const p1 = pts[safeIdx];
+    if (safeIdx >= pts.length - 1 || subStepProgress <= 0.001) {
+      return p1;
+    }
+    const p2 = pts[safeIdx + 1];
+    const t = Math.max(0, Math.min(1, subStepProgress));
+    const headingDiff = ((p2.headingDeg - p1.headingDeg + 540) % 360) - 180;
+    const interpHeading = (Math.round(p1.headingDeg + headingDiff * t) + 360) % 360;
+
+    return {
+      ...p1,
+      lat: p1.lat + (p2.lat - p1.lat) * t,
+      lng: p1.lng + (p2.lng - p1.lng) * t,
+      ele:
+        p1.ele !== null && p2.ele !== null
+          ? Math.round(p1.ele + (p2.ele - p1.ele) * t)
+          : p1.ele,
+      timeMs: Math.round(p1.timeMs + (p2.timeMs - p1.timeMs) * t),
+      speedKmh: Math.round(p1.speedKmh + (p2.speedKmh - p1.speedKmh) * t),
+      leanDeg: Math.round(p1.leanDeg + (p2.leanDeg - p1.leanDeg) * t),
+      headingDeg: interpHeading,
+      distFromStartKm: Number(
+        (p1.distFromStartKm + (p2.distFromStartKm - p1.distFromStartKm) * t).toFixed(2)
+      ),
+      gLongitudinal: Number(
+        (p1.gLongitudinal + (p2.gLongitudinal - p1.gLongitudinal) * t).toFixed(2)
+      ),
+      gLateral: Number((p1.gLateral + (p2.gLateral - p1.gLateral) * t).toFixed(2)),
+    };
+  }, [activeSession, currentIndex, subStepProgress]);
 
   const elapsedSec = useMemo(() => {
     if (!activeSession || !currentPoint) return 0;
@@ -288,20 +346,23 @@ export default function App() {
     return best;
   }, [ghostSession, elapsedSec]);
 
-  // Motor de reprodução NVR com Modo Highlights Automático
+  // Motor de reprodução NVR contínuo a 60fps com Modo Highlights Automático
   useEffect(() => {
     if (!isPlaying || !activeSession || activeSession.points.length < 2) return;
 
     let rafId = 0;
     let lastFrameMs = performance.now();
-    let virtualTimeMs = activeSession.points[currentIndex]?.timeMs || activeSession.points[0].timeMs;
-    let cursor = currentIndex;
+    const pts = activeSession.points;
+    const startIdx = Math.max(0, Math.min(pts.length - 1, currentIndex));
+    const pStart = pts[startIdx];
+    const pNext = startIdx < pts.length - 1 ? pts[startIdx + 1] : pStart;
+    let virtualTimeMs = pStart.timeMs + (pNext.timeMs - pStart.timeMs) * subStepProgress;
+    let cursor = startIdx;
 
     const tick = (now: number) => {
-      const dtRealMs = Math.min(120, now - lastFrameMs);
+      const dtRealMs = Math.min(100, now - lastFrameMs);
       lastFrameMs = now;
 
-      const pts = activeSession.points;
       const curPt = pts[cursor];
 
       // Velocidade dinâmica no Modo Highlights: abranda em curvas >22° ou perto da vel. máxima, acelera nas retas
@@ -323,21 +384,25 @@ export default function App() {
         cursor++;
       }
 
-      if (cursor !== currentIndex) {
-        setCurrentIndex(cursor);
-      }
-
       if (cursor >= pts.length - 1) {
+        setCurrentIndex(pts.length - 1);
+        setSubStepProgress(0);
         setIsPlaying(false);
         return;
       }
+
+      const segSpan = Math.max(1, pts[cursor + 1].timeMs - pts[cursor].timeMs);
+      const frac = Math.max(0, Math.min(0.999, (virtualTimeMs - pts[cursor].timeMs) / segSpan));
+
+      setCurrentIndex(cursor);
+      setSubStepProgress(frac);
 
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, playbackRate, highlightsMode, activeSession, currentIndex]);
+  }, [isPlaying, playbackRate, highlightsMode, activeSession]);
 
   // Pop-up automático ao passar por um Waypoint
   useEffect(() => {
@@ -797,6 +862,168 @@ export default function App() {
     }
   }, [currentPoint, ghostPoint, followCamera, camera3D, isPlaying]);
 
+  // Limpar ruído GPS da sessão ativa (Kalman/Média Móvel + remoção de drift parado e picos)
+  const handleLimparRuidoGPS = () => {
+    if (!activeSession) return;
+    setIsPlaying(false);
+    const cleaned = limparRuidoGPSSessao(activeSession);
+    setSessions((prev) => prev.map((s) => (s.id === cleaned.id ? cleaned : s)));
+    setSubStepProgress(0);
+    setStatusBanner({
+      type: 'ok',
+      text: 'Filtro anti-ruído GPS aplicado! Traçado, velocidades e paragens estabilizados.',
+    });
+  };
+
+  // Exportar ficheiro .GPX limpo para o dispositivo
+  const handleExportarGPXLimpo = () => {
+    if (!activeSession) return;
+    const xml = gerarXmlGpxDeSessao(activeSession);
+    const blob = new Blob([xml], { type: 'application/gpx+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const baseName = activeSession.fileName.replace(/\.gpx$/i, '');
+    a.download = `${baseName}_limpo.gpx`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusBanner({
+      type: 'ok',
+      text: `Ficheiro ${baseName}_limpo.gpx descarregado com sucesso.`,
+    });
+  };
+
+  // Gravar clipe de vídeo do ecrã / reprodução (WebM / MP4)
+  const handleToggleGravacaoClipe = async () => {
+    if (isRecordingClip) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingClip(false);
+      return;
+    }
+
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        setStatusBanner({
+          type: 'err',
+          text: 'O teu navegador não suporta gravação direta de clipe.',
+        });
+        return;
+      }
+
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30 },
+        audio: false,
+      });
+
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordedChunksRef.current = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          recordedChunksRef.current.push(e.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setIsRecordingClip(false);
+        if (recordedChunksRef.current.length > 0) {
+          const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `MotoAtlas_Replay_${Date.now()}.webm`;
+          a.click();
+          URL.revokeObjectURL(url);
+          setStatusBanner({
+            type: 'ok',
+            text: 'Clipe de vídeo guardado! Pronto a partilhar.',
+          });
+        }
+      };
+
+      stream.getVideoTracks()[0].onended = () => {
+        if (recorder.state !== 'inactive') recorder.stop();
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingClip(true);
+
+      // Iniciar reprodução automaticamente se estiver em pausa
+      if (!isPlaying && activeSession) {
+        if (currentIndex >= activeSession.points.length - 1) {
+          setCurrentIndex(0);
+          setSubStepProgress(0);
+        }
+        setIsPlaying(true);
+      }
+
+      setStatusBanner({
+        type: 'ok',
+        text: 'A gravar clipe do Replay... Clica em "Parar Clipe" quando quiseres guardar.',
+      });
+    } catch {
+      setStatusBanner({
+        type: 'err',
+        text: 'Gravação cancelada ou não autorizada.',
+      });
+    }
+  };
+
+  // Atalhos de Teclado estilo NVR (Espaço, Setas, 1-5, 3, H)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (!activeSession) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (currentIndex >= activeSession.points.length - 1) {
+          setCurrentIndex(0);
+          setSubStepProgress(0);
+        }
+        setIsPlaying((p) => !p);
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setSubStepProgress(0);
+        setCurrentIndex((idx) => Math.min(activeSession.points.length - 1, idx + 3));
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setSubStepProgress(0);
+        setCurrentIndex((idx) => Math.max(0, idx - 3));
+      } else if (e.key === '1') {
+        setHighlightsMode(false);
+        setPlaybackRate(1);
+      } else if (e.key === '2') {
+        setHighlightsMode(false);
+        setPlaybackRate(2);
+      } else if (e.key === '3') {
+        setHighlightsMode(false);
+        setPlaybackRate(5);
+      } else if (e.key === '4') {
+        setHighlightsMode(false);
+        setPlaybackRate(10);
+      } else if (e.key === '5') {
+        setHighlightsMode(false);
+        setPlaybackRate(20);
+      } else if (e.key.toLowerCase() === 'd') {
+        setCamera3D((c) => !c);
+      } else if (e.key.toLowerCase() === 'h') {
+        setHighlightsMode((h) => !h);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSession, currentIndex]);
+
   // Importação de ficheiros GPX locais
   const processarFicheirosLocais = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -973,8 +1200,8 @@ export default function App() {
               <span className="text-xs font-black uppercase tracking-wider text-amber-400">
                 MotoAtlas Replay • Studio
               </span>
-              <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
-                v2.0
+              <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300">
+                v3.0
               </span>
             </div>
             <div className="text-sm font-extrabold text-white truncate">
@@ -986,16 +1213,86 @@ export default function App() {
         {/* Botões de Ação */}
         <div className="flex items-center gap-1.5 shrink-0">
           {activeSession && (
-            <button
-              type="button"
-              onClick={() => setShareModalOpen(true)}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
-              title="Gerar cartão de resumo para partilhar"
-            >
-              <Share2 className="w-4 h-4 shrink-0" />
-              <span className="hidden md:inline">Resumo PNG</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setStatsModalOpen(true)}
+                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+                title="Análise de condução: tempo em movimento, distribuição de ângulos e paragens"
+              >
+                <BarChart3 className="w-4 h-4 shrink-0" />
+                <span className="hidden xl:inline">Análise</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLimparRuidoGPS}
+                className={`px-2.5 py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 ${
+                  activeSession.isCleaned
+                    ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
+                }`}
+                title="Suavizar ruído GPS do iPhone e eliminar picos irreais"
+              >
+                <Wand2 className="w-4 h-4 shrink-0" />
+                <span className="hidden xl:inline">
+                  {activeSession.isCleaned ? 'GPS Limpo' : 'Limpar GPS'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportarGPXLimpo}
+                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+                title="Descarregar ficheiro .GPX limpo"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span className="hidden 2xl:inline">Exportar GPX</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleGravacaoClipe()}
+                className={`px-2.5 py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 ${
+                  isRecordingClip
+                    ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-rose-300'
+                }`}
+                title="Gravar clipe de vídeo do Replay (WebM)"
+              >
+                {isRecordingClip ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 shrink-0 fill-current" />
+                    <span className="hidden md:inline">Parar Clipe</span>
+                  </>
+                ) : (
+                  <>
+                    <Video className="w-4 h-4 shrink-0" />
+                    <span className="hidden lg:inline">Gravar Clipe</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShareModalOpen(true)}
+                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+                title="Gerar cartão de resumo PNG para partilhar"
+              >
+                <Share2 className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline">Resumo PNG</span>
+              </button>
+            </>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShortcutsHelpOpen((v) => !v)}
+            className="hidden sm:flex p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-white"
+            title="Atalhos de teclado NVR"
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
 
           <input
             ref={fileInputRef}
@@ -1216,6 +1513,39 @@ export default function App() {
                   ))}
                 </div>
               )}
+
+              {/* Secção Paragens Detetadas Automaticamente */}
+              {activeSession && activeSession.stops && activeSession.stops.length > 0 && (
+                <div className="pt-2 mt-2 border-t border-slate-800 space-y-1.5">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-rose-400 px-1 flex items-center gap-1">
+                    <Coffee className="w-3 h-3" />
+                    <span>Paragens Detetadas ({activeSession.stops.length})</span>
+                  </div>
+                  {activeSession.stops.map((st) => {
+                    const mins = Math.max(1, Math.round(st.durationSec / 60));
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          setIsPlaying(false);
+                          setSubStepProgress(0);
+                          setCurrentIndex(st.endPointIndex);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-[11px] transition-colors"
+                        title="Saltar diretamente para a retomada após esta paragem"
+                      >
+                        <span className="font-extrabold text-rose-300">
+                          Paragem #{st.index} • {mins} min
+                        </span>
+                        <span className="text-slate-400 font-mono text-[10px]">
+                          km {st.distFromStartKm} → Saltar
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </aside>
         )}
@@ -1432,8 +1762,10 @@ export default function App() {
               currentIndex={currentIndex}
               waypoints={activeSession.waypoints}
               topCorners={activeSession.topCorners}
+              stops={activeSession.stops}
               onSeek={(idx) => {
                 setIsPlaying(false);
+                setSubStepProgress(0);
                 setCurrentIndex(idx);
               }}
             />
@@ -1577,6 +1909,192 @@ export default function App() {
             </div>
           </div>
         </section>
+      )}
+
+      {/* Popover Atalhos de Teclado NVR */}
+      {shortcutsHelpOpen && (
+        <div className="fixed top-16 right-4 z-50 bg-slate-900/95 border border-slate-700 rounded-2xl p-4 shadow-2xl w-72 space-y-2 text-xs">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="font-black text-amber-400 uppercase tracking-wider text-[11px]">
+              Atalhos de Teclado NVR
+            </span>
+            <button
+              type="button"
+              onClick={() => setShortcutsHelpOpen(false)}
+              className="text-slate-400 hover:text-white font-black"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="space-y-1.5 text-[11px] text-slate-300">
+            <div className="flex justify-between">
+              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">Espaço</span>
+              <span>Reproduzir / Pausa</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">← / →</span>
+              <span>Recuar / Avançar traçado</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">1 .. 5</span>
+              <span>Velocidade (1x a 20x)</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">D</span>
+              <span>Alternar Vista 2D / Câmara 3D</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">H</span>
+              <span>Ativar Modo Highlights</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Análise de Condução & Setores */}
+      {statsModalOpen && activeSession && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 w-full max-w-xl space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h2 className="text-base font-black text-white">
+                    Análise de Condução & Ritmo
+                  </h2>
+                  <p className="text-[11px] text-slate-400 truncate max-w-xs sm:max-w-md">
+                    {activeSession.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatsModalOpen(false)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-extrabold"
+              >
+                Fechar ✕
+              </button>
+            </div>
+
+            {/* Tempo em Movimento vs Tempo Parado */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Em Movimento</div>
+                <div className="text-base font-black text-emerald-400 mt-0.5">
+                  {formatarDuracaoSegundos(activeSession.movingTimeSec)}
+                </div>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Tempo Parado</div>
+                <div className="text-base font-black text-rose-400 mt-0.5">
+                  {formatarDuracaoSegundos(activeSession.stoppedTimeSec)}
+                </div>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Média Real</div>
+                <div className="text-base font-black text-sky-400 mt-0.5">
+                  {activeSession.movingAvgSpeedKmh} km/h
+                </div>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Média Global</div>
+                <div className="text-base font-black text-slate-200 mt-0.5">
+                  {activeSession.avgSpeedKmh} km/h
+                </div>
+              </div>
+            </div>
+
+            {/* Distribuição de Ângulos de Inclinação */}
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+              <div className="text-xs font-black text-amber-300 uppercase tracking-wider">
+                Distribuição de Ângulos de Inclinação
+              </div>
+              <div className="w-full h-4 rounded-full overflow-hidden flex bg-slate-900">
+                <div
+                  style={{ width: `${activeSession.distribution.leanStraightPct}%` }}
+                  className="bg-emerald-500 h-full"
+                  title={`Reta (<15°): ${activeSession.distribution.leanStraightPct}%`}
+                />
+                <div
+                  style={{ width: `${activeSession.distribution.leanMildPct}%` }}
+                  className="bg-sky-400 h-full"
+                  title={`Curva Fluida (15-27°): ${activeSession.distribution.leanMildPct}%`}
+                />
+                <div
+                  style={{ width: `${activeSession.distribution.leanSportPct}%` }}
+                  className="bg-amber-500 h-full"
+                  title={`Curva Técnica (28-39°): ${activeSession.distribution.leanSportPct}%`}
+                />
+                <div
+                  style={{ width: `${activeSession.distribution.leanExtremePct}%` }}
+                  className="bg-rose-500 h-full"
+                  title={`Inclinação Extrema (≥40°): ${activeSession.distribution.leanExtremePct}%`}
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-bold">
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-emerald-400">&lt;15° Reta</span>
+                  <span className="text-white">{activeSession.distribution.leanStraightPct}%</span>
+                </div>
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-sky-400">15–27° Fluida</span>
+                  <span className="text-white">{activeSession.distribution.leanMildPct}%</span>
+                </div>
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-amber-400">28–39° Técnica</span>
+                  <span className="text-white">{activeSession.distribution.leanSportPct}%</span>
+                </div>
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-rose-400">≥40° Extrema</span>
+                  <span className="text-white">{activeSession.distribution.leanExtremePct}%</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Distribuição de Faixas de Velocidade */}
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+              <div className="text-xs font-black text-sky-300 uppercase tracking-wider">
+                Distribuição de Ritmo / Velocidade
+              </div>
+              <div className="w-full h-4 rounded-full overflow-hidden flex bg-slate-900">
+                <div
+                  style={{ width: `${activeSession.distribution.speedLowPct}%` }}
+                  className="bg-emerald-500 h-full"
+                />
+                <div
+                  style={{ width: `${activeSession.distribution.speedMidPct}%` }}
+                  className="bg-sky-400 h-full"
+                />
+                <div
+                  style={{ width: `${activeSession.distribution.speedHighPct}%` }}
+                  className="bg-amber-500 h-full"
+                />
+                <div
+                  style={{ width: `${activeSession.distribution.speedTopPct}%` }}
+                  className="bg-rose-500 h-full"
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-bold">
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-emerald-400">&lt;60 km/h</span>
+                  <span className="text-white">{activeSession.distribution.speedLowPct}%</span>
+                </div>
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-sky-400">60–89 km/h</span>
+                  <span className="text-white">{activeSession.distribution.speedMidPct}%</span>
+                </div>
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-amber-400">90–119 km/h</span>
+                  <span className="text-white">{activeSession.distribution.speedHighPct}%</span>
+                </div>
+                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                  <span className="text-rose-400">≥120 km/h</span>
+                  <span className="text-white">{activeSession.distribution.speedTopPct}%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal Cartão de Resumo PNG */}

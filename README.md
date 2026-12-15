@@ -1,14 +1,17 @@
-# MotoAtlas Replay • Arquivo & Telemetria NVR
+# MotoAtlas Replay • Studio v3.0
 
-Aplicação complementar da **MotoAtlas Solo** para leitura, arquivo e reprodução rápida de gravações `.GPX` com velocidade, altitude e ângulo de inclinação da mota (`<motoatlas:lean_deg>`).
+Leitor e estúdio de telemetria GPX 100% privado e otimizado para motociclismo.
 
-## Funcionalidades Principais
-- **Leitura direta de logs `.GPX` da MotoAtlas Solo:** Suporte para múltiplos ficheiros em simultâneo (arrastar e largar ou seleção múltipla a partir da pasta do Google Drive / app Ficheiros).
-- **Ligação opcional direta ao Google Drive:** Lista automaticamente os ficheiros `.gpx` da pasta `MotoAtlas_Logs` e permite arquivar novos logs diretamente no Drive.
-- **Consola estilo Videovigilância (NVR):** Reprodução contínua com multiplicador de velocidade (**1x, 2x, 5x, 10x, 20x**), linha temporal arrastável e salto direto para os picos de **Velocidade Máxima** e **Inclinação Máxima**.
-- **Mapa colorido por telemetria:** Traçado dinâmico colorido por ângulo de inclinação (`<15°`, `15–27°`, `28–39°`, `≥40°`) ou por velocidade, com vista **Noite**, **Mapa** e **Satélite**.
+## Novidades da Versão 3.0
+- **Interpolação Sub-segundo (60 fps):** Movimento sedoso da mota entre pontos GPS consecutivos, mesmo a `1x` e `2x`.
+- **Filtro Anti-Ruído GPS + Exportação GPX Limpo:** Suavização espacial e de velocidade que elimina picos falsos e deriva parado, permitindo descarregar um ficheiro `_limpo.gpx`.
+- **Análise de Condução & Ritmo:** Separação entre **Tempo em Movimento** e **Tempo Parado**, cálculo de **Velocidade Média Real**, distribuição de ângulos de inclinação e faixas de velocidade.
+- **Deteção Automática de Paragens:** Marcação na timeline e na barra lateral para saltar diretamente paragens superiores a 1 minuto.
+- **Gravação de Clipe de Vídeo (`.webm`) & Atalhos NVR:** Captura direta da reprodução no navegador e controlo rápido pelo teclado (`Espaço`, `←/→`, `1..5`, `D`, `H`).
+- **Câmara 3D Perseguição Estabilizada & Marcador HUD Vetorial:** Inclinação física da mota em tempo real e aura reativa de travagem/aceleração.
 
-## Publicação no GitHub Pages
-1. Cria um repositório novo no GitHub (por exemplo, `motoatlas-replay`).
-2. Carrega todos os ficheiros deste pacote para a branch `main`.
-3. Em **Settings > Pages > Source**, seleciona **GitHub Actions**.
+## Como executar localmente
+```bash
+npm install
+npm run dev
+```
