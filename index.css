@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-cockpit: #0b0d10;
+  --surface-panel: rgba(13, 16, 22, 0.92);
+  --surface-card: rgba(20, 24, 32, 0.85);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-amber: rgba(245, 158, 11, 0.5);
+}
+
+@layer base {
+  body {
+    background-color: var(--bg-cockpit);
+    color: #f8fafc;
+    font-feature-settings: "tnum" on, "lnum" on;
+  }
+}
+
+.cockpit-panel {
+  background: var(--surface-panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-color: var(--border-subtle);
+}
+
+.cockpit-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.cockpit-card-active {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(20, 24, 32, 0.95) 100%);
+  border: 1px solid var(--border-amber);
+  box-shadow: 0 0 22px -6px rgba(245, 158, 11, 0.28);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
