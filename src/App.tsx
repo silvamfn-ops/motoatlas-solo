@@ -797,37 +797,43 @@ export default function App() {
       attributionControl: false,
     });
 
-    const el = document.createElement('div');
-    el.style.cssText =
-      'width:56px;height:56px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.8));cursor:pointer;z-index:100;';
-    el.innerHTML = `
-      <div id="moto-hud-container" style="position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;transition:transform 0.12s linear;">
-        <div id="moto-aura" style="position:absolute;inset:-4px;border-radius:50%;background:radial-gradient(circle, rgba(245,158,11,0.4) 0%, rgba(245,158,11,0) 72%);transition:all 0.2s ease;"></div>
-        <svg viewBox="0 0 64 64" style="width:100%;height:100%;overflow:visible;">
-          <circle cx="32" cy="32" r="24" fill="rgba(15,23,42,0.88)" stroke="rgba(245,158,11,0.45)" stroke-width="1.5" />
-          <circle cx="32" cy="32" r="20" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="2 3" />
-          <polygon points="32,3 27,9 37,9" fill="#f59e0b" />
-          <g id="moto-bike-group" style="transform-origin:32px 32px;transition:transform 0.12s ease-out;">
-            <rect x="30" y="42" width="4" height="12" rx="2" fill="#0f172a" stroke="#64748b" stroke-width="1" />
-            <line x1="28" y1="44" x2="28" y2="49" stroke="#94a3b8" stroke-width="1.5" />
-            <line x1="34" y1="45" x2="35" y2="50" stroke="#f43f5e" stroke-width="1.2" />
-            <path d="M 27,24 C 27,15 30,13 32,13 C 34,13 37,15 37,24 C 37,30 35,34 35,42 L 29,42 C 29,34 27,30 27,24 Z" fill="#f59e0b" stroke="#ffffff" stroke-width="1.2" />
-            <path d="M 29,32 L 35,32 L 34,40 L 30,40 Z" fill="#1e293b" />
-            <ellipse cx="32" cy="23" rx="3.5" ry="5" fill="#d97706" />
-            <line x1="22" y1="18" x2="42" y2="18" stroke="#1e293b" stroke-width="2.2" stroke-linecap="round" />
-            <circle cx="21" cy="18" r="1.5" fill="#f59e0b" />
-            <circle cx="43" cy="18" r="1.5" fill="#f59e0b" />
-            <rect x="30" y="10" width="4" height="10" rx="1.8" fill="#0f172a" stroke="#64748b" stroke-width="1" />
-            <path d="M 29,15 L 32,12 L 35,15 Z" fill="rgba(56,189,248,0.8)" />
-          </g>
-        </svg>
-      </div>
-    `;
-    motoOuterElRef.current = el;
+    const createMotoMarker = (lngLat: [number, number]) => {
+      const el = document.createElement('div');
+      el.className = 'motoatlas-moto-marker';
+      el.style.cssText =
+        'width:56px;height:56px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.85));cursor:pointer;z-index:45;pointer-events:auto;';
+      el.innerHTML = `
+        <div id="moto-hud-container" style="position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;transition:transform 0.12s linear;transform-origin:center center;">
+          <div id="moto-aura" style="position:absolute;inset:-4px;border-radius:50%;background:radial-gradient(circle, rgba(245,158,11,0.45) 0%, rgba(245,158,11,0) 72%);transition:all 0.2s ease;"></div>
+          <svg viewBox="0 0 64 64" width="56" height="56" style="width:56px;height:56px;display:block;overflow:visible;">
+            <circle cx="32" cy="32" r="24" fill="rgba(15,23,42,0.92)" stroke="#f59e0b" stroke-width="1.8" />
+            <circle cx="32" cy="32" r="20" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 3" />
+            <polygon points="32,3 27,9 37,9" fill="#f59e0b" />
+            <g id="moto-bike-group" style="transform-origin:32px 32px;transition:transform 0.12s ease-out;">
+              <rect x="30" y="42" width="4" height="12" rx="2" fill="#0f172a" stroke="#94a3b8" stroke-width="1" />
+              <line x1="28" y1="44" x2="28" y2="49" stroke="#cbd5e1" stroke-width="1.5" />
+              <line x1="34" y1="45" x2="35" y2="50" stroke="#f43f5e" stroke-width="1.3" />
+              <path d="M 27,24 C 27,15 30,13 32,13 C 34,13 37,15 37,24 C 37,30 35,34 35,42 L 29,42 C 29,34 27,30 27,24 Z" fill="#f59e0b" stroke="#ffffff" stroke-width="1.3" />
+              <path d="M 29,32 L 35,32 L 34,40 L 30,40 Z" fill="#1e293b" />
+              <ellipse cx="32" cy="23" rx="3.5" ry="5" fill="#d97706" />
+              <line x1="22" y1="18" x2="42" y2="18" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round" />
+              <circle cx="21" cy="18" r="1.6" fill="#fbbf24" />
+              <circle cx="43" cy="18" r="1.6" fill="#fbbf24" />
+              <rect x="30" y="10" width="4" height="10" rx="1.8" fill="#0f172a" stroke="#94a3b8" stroke-width="1" />
+              <path d="M 29,15 L 32,12 L 35,15 Z" fill="#38bdf8" />
+            </g>
+          </svg>
+        </div>
+      `;
+      motoOuterElRef.current = el;
+      return new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat(lngLat)
+        .addTo(map);
+    };
 
-    const marker = new maplibregl.Marker({ element: el })
-      .setLngLat(initialPt ? [initialPt.lng, initialPt.lat] : [-9.3906, 38.7975])
-      .addTo(map);
+    const marker = createMotoMarker(
+      initialPt ? [initialPt.lng, initialPt.lat] : [-9.3906, 38.7975]
+    );
 
     map.on('load', () => {
       sincronizarCamadasPercurso(map);
@@ -906,10 +912,46 @@ export default function App() {
 
   useEffect(() => {
     const map = mapRef.current;
-    const marker = motoMarkerRef.current;
-    if (!map || !marker || !currentPoint) return;
+    if (!map || !currentPoint) return;
 
-    marker.setLngLat([currentPoint.lng, currentPoint.lat]);
+    let marker = motoMarkerRef.current;
+    if (!marker || !marker.getElement().isConnected) {
+      const el = document.createElement('div');
+      el.className = 'motoatlas-moto-marker';
+      el.style.cssText =
+        'width:56px;height:56px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.85));cursor:pointer;z-index:45;pointer-events:auto;';
+      el.innerHTML = `
+        <div id="moto-hud-container" style="position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;transition:transform 0.12s linear;transform-origin:center center;">
+          <div id="moto-aura" style="position:absolute;inset:-4px;border-radius:50%;background:radial-gradient(circle, rgba(245,158,11,0.45) 0%, rgba(245,158,11,0) 72%);transition:all 0.2s ease;"></div>
+          <svg viewBox="0 0 64 64" width="56" height="56" style="width:56px;height:56px;display:block;overflow:visible;">
+            <circle cx="32" cy="32" r="24" fill="rgba(15,23,42,0.92)" stroke="#f59e0b" stroke-width="1.8" />
+            <circle cx="32" cy="32" r="20" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 3" />
+            <polygon points="32,3 27,9 37,9" fill="#f59e0b" />
+            <g id="moto-bike-group" style="transform-origin:32px 32px;transition:transform 0.12s ease-out;">
+              <rect x="30" y="42" width="4" height="12" rx="2" fill="#0f172a" stroke="#94a3b8" stroke-width="1" />
+              <line x1="28" y1="44" x2="28" y2="49" stroke="#cbd5e1" stroke-width="1.5" />
+              <line x1="34" y1="45" x2="35" y2="50" stroke="#f43f5e" stroke-width="1.3" />
+              <path d="M 27,24 C 27,15 30,13 32,13 C 34,13 37,15 37,24 C 37,30 35,34 35,42 L 29,42 C 29,34 27,30 27,24 Z" fill="#f59e0b" stroke="#ffffff" stroke-width="1.3" />
+              <path d="M 29,32 L 35,32 L 34,40 L 30,40 Z" fill="#1e293b" />
+              <ellipse cx="32" cy="23" rx="3.5" ry="5" fill="#d97706" />
+              <line x1="22" y1="18" x2="42" y2="18" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round" />
+              <circle cx="21" cy="18" r="1.6" fill="#fbbf24" />
+              <circle cx="43" cy="18" r="1.6" fill="#fbbf24" />
+              <rect x="30" y="10" width="4" height="10" rx="1.8" fill="#0f172a" stroke="#94a3b8" stroke-width="1" />
+              <path d="M 29,15 L 32,12 L 35,15 Z" fill="#38bdf8" />
+            </g>
+          </svg>
+        </div>
+      `;
+      motoOuterElRef.current = el;
+      marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([currentPoint.lng, currentPoint.lat])
+        .addTo(map);
+      motoMarkerRef.current = marker;
+    } else {
+      marker.getElement().style.zIndex = '45';
+      marker.setLngLat([currentPoint.lng, currentPoint.lat]);
+    }
 
     let activeCamBearing = currentPoint.headingDeg;
     if (camera3D) {
