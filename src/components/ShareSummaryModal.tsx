@@ -56,9 +56,18 @@ export const ShareSummaryModal: React.FC<ShareSummaryModalProps> = ({ session, o
       month: 'long',
       year: 'numeric',
     });
+    const envParts: string[] = [dateStr];
+    if (typeof session.avgTempC === 'number') {
+      envParts.push(`${session.avgTempC}°C${session.dominantWeather ? ` (${session.dominantWeather})` : ''}`);
+    } else if (session.dominantWeather) {
+      envParts.push(session.dominantWeather);
+    }
+    if (session.dominantTraffic) {
+      envParts.push(`Tráfego ${session.dominantTraffic}`);
+    }
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 26px sans-serif';
-    ctx.fillText(dateStr, 76, 212);
+    ctx.font = '700 24px sans-serif';
+    ctx.fillText(envParts.join(' • '), 76, 212);
 
     // Caixa do traçado vetorial
     const boxX = 76;

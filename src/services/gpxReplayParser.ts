@@ -1,3 +1,5 @@
+export type NivelTrafegoReplay = 'livre' | 'moderado' | 'lento' | 'parado';
+
 export interface ReplayPoint {
   index: number;
   lat: number;
@@ -11,6 +13,13 @@ export interface ReplayPoint {
   distFromStartKm: number;
   gLongitudinal: number;
   gLateral: number;
+  tempC: number | null;
+  windKmh: number | null;
+  humidityPct: number | null;
+  weatherCode: number | null;
+  weatherText: string | null;
+  trafficLevel: NivelTrafegoReplay | null;
+  trafficSource: string | null;
 }
 
 export interface ReplayWaypoint {
@@ -81,6 +90,14 @@ export interface ReplaySession {
   maxEleM: number | null;
   minEleM: number | null;
   elevGainM: number;
+  avgTempC?: number | null;
+  minTempC?: number | null;
+  maxTempC?: number | null;
+  maxWindKmh?: number | null;
+  dominantWeather?: string | null;
+  dominantTraffic?: NivelTrafegoReplay | null;
+  hasWeatherData?: boolean;
+  hasTrafficData?: boolean;
   isCleaned?: boolean;
   points: ReplayPoint[];
   waypoints: ReplayWaypoint[];
@@ -125,6 +142,31 @@ function extrairNumeroTag(pt: Element, localNames: string[]): number | null {
       const val = parseFloat(byTag[0].textContent.trim());
       if (Number.isFinite(val)) return val;
     }
+  }
+  return null;
+}
+
+function extrairTextoTag(pt: Element, localNames: string[]): string | null {
+  for (const name of localNames) {
+    const byNS = pt.getElementsByTagNameNS('*', name);
+    if (byNS.length > 0 && byNS[0].textContent) {
+      const txt = byNS[0].textContent.trim();
+      if (txt) return txt;
+    }
+    const byTag = pt.getElementsByTagName(name);
+    if (byTag.length > 0 && byTag[0].textContent) {
+      const txt = byTag[0].textContent.trim();
+      if (txt) return txt;
+    }
+  }
+  return null;
+}
+
+function normalizarNivelTrafego(raw: string | null): NivelTrafegoReplay | null {
+  if (!raw) return null;
+  const norm = raw.trim().toLowerCase();
+  if (norm === 'livre' || norm === 'moderado' || norm === 'lento' || norm === 'parado') {
+    return norm;
   }
   return null;
 }
@@ -232,6 +274,13 @@ function construirSessaoDePontosBrutos(
     timestampISO: string;
     speedKmh: number | null;
     leanDeg: number | null;
+    tempC?: number | null;
+    windKmh?: number | null;
+    humidityPct?: number | null;
+    weatherCode?: number | null;
+    weatherText?: string | null;
+    trafficLevel?: NivelTrafegoReplay | null;
+    trafficSource?: string | null;
   }>,
   meta: {
     id: string;
@@ -259,6 +308,18 @@ function construirSessaoDePontosBrutos(
   let movingTimeSec = 0;
   let stoppedTimeSec = 0;
   let movingDistMeters = 0;
+  let sumTempC = 0;
+  let countTempC = 0;
+  let minTempC: number | null = null;
+  let maxTempC: number | null = null;
+  let maxWindKmh: number | null = null;
+  const weatherFreq: Record<string, number> = {};
+  const trafficFreq: Record<NivelTrafegoReplay, number> = {
+    livre: 0,
+    moderado: 0,
+    lento: 0,
+    parado: 0,
+  };
 
   const baseSpeeds: number[] = [];
   for (let i = 0; i < rawPoints.length; i++) {
@@ -343,6 +404,36 @@ function construirSessaoDePontosBrutos(
     }
     sumSpeed += speedKmh;
 
+    const tempC = typeof rp.tempC === 'number' && Number.isFinite(rp.tempC) ? rp.tempC : null;
+    const windKmh = typeof rp.windKmh === 'number' && Number.isFinite(rp.windKmh) ? Math.round(rp.windKmh) : null;
+    const humidityPct =
+      typeof rp.humidityPct === 'number' && Number.isFinite(rp.humidityPct)
+        ? Math.round(rp.humidityPct)
+        : null;
+    const weatherCode =
+      typeof rp.weatherCode === 'number' && Number.isFinite(rp.weatherCode)
+        ? Math.round(rp.weatherCode)
+        : null;
+    const weatherText = rp.weatherText || null;
+    const trafficLevel = rp.trafficLevel || null;
+    const trafficSource = rp.trafficSource || null;
+
+    if (tempC !== null) {
+      sumTempC += tempC;
+      countTempC++;
+      if (minTempC === null || tempC < minTempC) minTempC = tempC;
+      if (maxTempC === null || tempC > maxTempC) maxTempC = tempC;
+    }
+    if (windKmh !== null && (maxWindKmh === null || windKmh > maxWindKmh)) {
+      maxWindKmh = windKmh;
+    }
+    if (weatherText) {
+      weatherFreq[weatherText] = (weatherFreq[weatherText] || 0) + 1;
+    }
+    if (trafficLevel && trafficFreq[trafficLevel] !== undefined) {
+      trafficFreq[trafficLevel]++;
+    }
+
     return {
       index: i,
       lat: rp.lat,
@@ -356,6 +447,13 @@ function construirSessaoDePontosBrutos(
       distFromStartKm: Number((distAccumMeters / 1000).toFixed(2)),
       gLongitudinal: gLong,
       gLateral: gLat,
+      tempC,
+      windKmh,
+      humidityPct,
+      weatherCode,
+      weatherText,
+      trafficLevel,
+      trafficSource,
     };
   });
 
@@ -430,6 +528,18 @@ function construirSessaoDePontosBrutos(
     maxEleM,
     minEleM,
     elevGainM: Math.round(elevGainM),
+    avgTempC: countTempC > 0 ? Number((sumTempC / countTempC).toFixed(1)) : null,
+    minTempC,
+    maxTempC,
+    maxWindKmh,
+    dominantWeather:
+      Object.entries(weatherFreq).sort((a, b) => b[1] - a[1])[0]?.[0] || null,
+    dominantTraffic:
+      (Object.entries(trafficFreq) as Array<[NivelTrafegoReplay, number]>)
+        .filter(([, count]) => count > 0)
+        .sort((a, b) => b[1] - a[1])[0]?.[0] || null,
+    hasWeatherData: countTempC > 0 || Object.keys(weatherFreq).length > 0,
+    hasTrafficData: Object.values(trafficFreq).some((v) => v > 0),
     points,
     waypoints,
     topCorners,
@@ -450,6 +560,13 @@ export function limparRuidoGPSSessao(session: ReplaySession): ReplaySession {
     timestampISO: string;
     speedKmh: number | null;
     leanDeg: number | null;
+    tempC?: number | null;
+    windKmh?: number | null;
+    humidityPct?: number | null;
+    weatherCode?: number | null;
+    weatherText?: string | null;
+    trafficLevel?: NivelTrafegoReplay | null;
+    trafficSource?: string | null;
   }> = [];
 
   for (let i = 0; i < pts.length; i++) {
@@ -490,6 +607,13 @@ export function limparRuidoGPSSessao(session: ReplaySession): ReplaySession {
       timestampISO: cur.timestampISO,
       speedKmh,
       leanDeg,
+      tempC: cur.tempC,
+      windKmh: cur.windKmh,
+      humidityPct: cur.humidityPct,
+      weatherCode: cur.weatherCode,
+      weatherText: cur.weatherText,
+      trafficLevel: cur.trafficLevel,
+      trafficSource: cur.trafficSource,
     });
   }
 
@@ -533,16 +657,24 @@ export function gerarXmlGpxDeSessao(session: ReplaySession): string {
     .join('\n');
 
   const trkptsXml = session.points
-    .map(
-      (p) =>
-        `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lng.toFixed(6)}">${
-          p.ele !== null ? `<ele>${p.ele}</ele>` : ''
-        }<time>${p.timestampISO}</time><extensions><motoatlas:speed_kmh>${p.speedKmh}</motoatlas:speed_kmh><motoatlas:lean_deg>${p.leanDeg}</motoatlas:lean_deg></extensions></trkpt>`
-    )
+    .map((p) => {
+      const wTags = [
+        p.tempC !== null ? `<motoatlas:temp_c>${p.tempC.toFixed(1)}</motoatlas:temp_c>` : '',
+        p.windKmh !== null ? `<motoatlas:wind_kmh>${p.windKmh}</motoatlas:wind_kmh>` : '',
+        p.humidityPct !== null ? `<motoatlas:humidity_pct>${p.humidityPct}</motoatlas:humidity_pct>` : '',
+        p.weatherCode !== null ? `<motoatlas:weather_code>${p.weatherCode}</motoatlas:weather_code>` : '',
+        p.weatherText ? `<motoatlas:weather_text>${p.weatherText.replace(/[<>&'"]/g, '')}</motoatlas:weather_text>` : '',
+        p.trafficLevel ? `<motoatlas:traffic_level>${p.trafficLevel}</motoatlas:traffic_level>` : '',
+        p.trafficSource ? `<motoatlas:traffic_source>${p.trafficSource.replace(/[<>&'"]/g, '')}</motoatlas:traffic_source>` : '',
+      ].join('');
+      return `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lng.toFixed(6)}">${
+        p.ele !== null ? `<ele>${p.ele}</ele>` : ''
+      }<time>${p.timestampISO}</time><extensions><motoatlas:speed_kmh>${p.speedKmh}</motoatlas:speed_kmh><motoatlas:lean_deg>${p.leanDeg}</motoatlas:lean_deg>${wTags}</extensions></trkpt>`;
+    })
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="MotoAtlas Replay Studio v3.0" xmlns="http://www.topografix.com/GPX/1/1" xmlns:motoatlas="https://motoatlas.app/xmlschemas/v1">
+<gpx version="1.1" creator="MotoAtlas Replay Studio v3.2.0" xmlns="http://www.topografix.com/GPX/1/1" xmlns:motoatlas="https://motoatlas.app/xmlschemas/v1">
   <metadata><name>${session.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</name></metadata>
 ${wptsXml}
   <trk>
@@ -581,6 +713,13 @@ export function parseGPXForReplay(
       timestampISO: string;
       speedKmh: number | null;
       leanDeg: number | null;
+      tempC: number | null;
+      windKmh: number | null;
+      humidityPct: number | null;
+      weatherCode: number | null;
+      weatherText: string | null;
+      trafficLevel: NivelTrafegoReplay | null;
+      trafficSource: string | null;
     }> = [];
 
     const fallbackStartMs = Date.now() - pts.length * 2000;
@@ -608,6 +747,14 @@ export function parseGPXForReplay(
       }
 
       let leanDeg = extrairNumeroTag(pt, ['lean_deg']);
+      let tempC = extrairNumeroTag(pt, ['temp_c']);
+      const windKmh = extrairNumeroTag(pt, ['wind_kmh']);
+      const humidityPct = extrairNumeroTag(pt, ['humidity_pct']);
+      const weatherCode = extrairNumeroTag(pt, ['weather_code']);
+      let weatherText = extrairTextoTag(pt, ['weather_text']);
+      let trafficLevel = normalizarNivelTrafego(extrairTextoTag(pt, ['traffic_level']));
+      const trafficSource = extrairTextoTag(pt, ['traffic_source']);
+
       const cmtText = pt.querySelector('cmt')?.textContent || '';
       if (speedKmh === null && cmtText) {
         const mSpeed = cmtText.match(/(\d+(?:\.\d+)?)\s*km\/h/i);
@@ -621,6 +768,17 @@ export function parseGPXForReplay(
           leanDeg = side === 'esq' ? -mag : mag;
         }
       }
+      if (tempC === null && cmtText) {
+        const mTemp = cmtText.match(/(-?\d+(?:\.\d+)?)°C\s*\(([^)]+)\)/i);
+        if (mTemp) {
+          tempC = parseFloat(mTemp[1]);
+          if (!weatherText) weatherText = mTemp[2].trim();
+        }
+      }
+      if (trafficLevel === null && cmtText) {
+        const mTraf = cmtText.match(/Tr[áa]fego:\s*(livre|moderado|lento|parado)/i);
+        if (mTraf) trafficLevel = normalizarNivelTrafego(mTraf[1]);
+      }
 
       rawPoints.push({
         lat,
@@ -630,6 +788,13 @@ export function parseGPXForReplay(
         timestampISO,
         speedKmh,
         leanDeg,
+        tempC,
+        windKmh,
+        humidityPct,
+        weatherCode,
+        weatherText,
+        trafficLevel,
+        trafficSource,
       });
     });
 
@@ -710,8 +875,14 @@ export function gerarSessaoDemonstracaoSintra(): ReplaySession {
       const spd = Math.round(spd1 + (spd2 - spd1) * t);
       const lean = Math.round(lean1 + (lean2 - lean1) * t);
       const iso = new Date(baseMs + idx * 3000).toISOString();
+      const tempDemo = (20.5 - (ele - 140) * 0.012).toFixed(1);
+      const windDemo = Math.round(14 + (ele - 140) * 0.06);
+      const humDemo = Math.round(62 + (ele - 140) * 0.05);
+      const wTextDemo = ele > 340 ? 'Neblina na Serra' : 'Céu Limpo';
+      const wCodeDemo = ele > 340 ? 45 : 0;
+      const trafDemo = spd < 45 ? 'moderado' : 'livre';
       xmlPts.push(
-        `<trkpt lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"><ele>${ele}</ele><time>${iso}</time><extensions><motoatlas:speed_kmh>${spd}</motoatlas:speed_kmh><motoatlas:lean_deg>${lean}</motoatlas:lean_deg></extensions></trkpt>`
+        `<trkpt lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"><ele>${ele}</ele><time>${iso}</time><extensions><motoatlas:speed_kmh>${spd}</motoatlas:speed_kmh><motoatlas:lean_deg>${lean}</motoatlas:lean_deg><motoatlas:temp_c>${tempDemo}</motoatlas:temp_c><motoatlas:wind_kmh>${windDemo}</motoatlas:wind_kmh><motoatlas:humidity_pct>${humDemo}</motoatlas:humidity_pct><motoatlas:weather_code>${wCodeDemo}</motoatlas:weather_code><motoatlas:weather_text>${wTextDemo}</motoatlas:weather_text><motoatlas:traffic_level>${trafDemo}</motoatlas:traffic_level><motoatlas:traffic_source>Open-Meteo + Telemetria</motoatlas:traffic_source></extensions></trkpt>`
       );
       idx++;
     }

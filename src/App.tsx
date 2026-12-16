@@ -36,6 +36,9 @@ import {
   Coffee,
   Keyboard,
   Building2,
+  CloudSun,
+  Wind,
+  Activity,
 } from 'lucide-react';
 import {
   calcularDistribuicao,
@@ -221,7 +224,10 @@ export default function App() {
   const [camera3D, setCamera3D] = useState<boolean>(false);
   const [buildings3D, setBuildings3D] = useState<boolean>(true);
   const [trailingGlow, setTrailingGlow] = useState<boolean>(true);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [mobileLegendOpen, setMobileLegendOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
@@ -1299,56 +1305,77 @@ export default function App() {
       )}
 
       {/* Barra Superior */}
-      <header className="bg-slate-900 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2 z-30 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((v) => !v)}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 shrink-0"
-            title="Mostrar/ocultar arquivo de gravações"
-          >
-            {sidebarOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-          </button>
+      <header className="bg-slate-900 border-b border-slate-800 px-2.5 sm:px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 z-30 shrink-0">
+        <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              className={`px-2.5 py-2 sm:p-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 shrink-0 transition-colors ${
+                sidebarOpen
+                  ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-300'
+              }`}
+              title="Mostrar/ocultar arquivo de gravações"
+            >
+              {sidebarOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              <span className="md:hidden">Logs ({sessions.length})</span>
+            </button>
 
-          <img
-            src="./logo.png"
-            alt="MotoAtlas"
-            className="w-8 h-8 rounded-lg object-cover border border-slate-700 shrink-0"
-          />
+            <img
+              src="./logo.png"
+              alt="MotoAtlas"
+              className="w-8 h-8 rounded-lg object-cover border border-slate-700 shrink-0"
+            />
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-wider text-amber-400">
-                MotoAtlas Replay • Studio
-              </span>
-              <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300">
-                v3.1
-              </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-400 truncate">
+                  <span className="sm:hidden">MotoAtlas Replay</span>
+                  <span className="hidden sm:inline">MotoAtlas Replay • Studio</span>
+                </span>
+                <span className="px-1.5 sm:px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300 shrink-0">
+                  v3.4
+                </span>
+              </div>
+              <div className="text-xs sm:text-sm font-extrabold text-white truncate">
+                {activeSession?.title || 'Sem gravação selecionada'}
+              </div>
             </div>
-            <div className="text-sm font-extrabold text-white truncate">
-              {activeSession?.title || 'Sem gravação selecionada'}
-            </div>
+          </div>
+
+          {/* Atalho rápido Abrir GPX no canto direito da 1.ª linha em telemóvel */}
+          <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-2.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-1 shadow-md active:scale-95"
+              title="Abrir ficheiro GPX"
+            >
+              <FolderOpen className="w-4 h-4 shrink-0" />
+              <span>GPX</span>
+            </button>
           </div>
         </div>
 
-        {/* Botões de Ação */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Botões de Ação (faixa deslizável horizontal no telemóvel; linha normal no PC) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0 shrink-0">
           {activeSession && (
             <>
               <button
                 type="button"
                 onClick={() => setStatsModalOpen(true)}
-                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
                 title="Análise de condução: tempo em movimento, distribuição de ângulos e paragens"
               >
                 <BarChart3 className="w-4 h-4 shrink-0" />
-                <span className="hidden xl:inline">Análise</span>
+                <span className="sm:hidden xl:inline">Análise</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleLimparRuidoGPS}
-                className={`px-2.5 py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 ${
+                className={`px-2.5 py-1.5 sm:py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0 ${
                   activeSession.isCleaned
                     ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
                     : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
@@ -1356,7 +1383,7 @@ export default function App() {
                 title="Suavizar ruído GPS do iPhone e eliminar picos irreais"
               >
                 <Wand2 className="w-4 h-4 shrink-0" />
-                <span className="hidden xl:inline">
+                <span className="sm:hidden xl:inline">
                   {activeSession.isCleaned ? 'GPS Limpo' : 'Limpar GPS'}
                 </span>
               </button>
@@ -1364,17 +1391,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExportarGPXLimpo}
-                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
                 title="Descarregar ficheiro .GPX limpo"
               >
                 <Download className="w-4 h-4 shrink-0" />
-                <span className="hidden 2xl:inline">Exportar GPX</span>
+                <span className="sm:hidden 2xl:inline">Exportar</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void handleToggleGravacaoClipe()}
-                className={`px-2.5 py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 ${
+                className={`px-2.5 py-1.5 sm:py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0 ${
                   isRecordingClip
                     ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
                     : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-rose-300'
@@ -1384,12 +1411,12 @@ export default function App() {
                 {isRecordingClip ? (
                   <>
                     <Square className="w-3.5 h-3.5 shrink-0 fill-current" />
-                    <span className="hidden md:inline">Parar Clipe</span>
+                    <span className="md:inline">Parar</span>
                   </>
                 ) : (
                   <>
                     <Video className="w-4 h-4 shrink-0" />
-                    <span className="hidden lg:inline">Gravar Clipe</span>
+                    <span className="sm:hidden lg:inline">Clipe</span>
                   </>
                 )}
               </button>
@@ -1397,11 +1424,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
-                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
                 title="Gerar cartão de resumo PNG para partilhar"
               >
                 <Share2 className="w-4 h-4 shrink-0" />
-                <span className="hidden md:inline">Resumo PNG</span>
+                <span className="sm:hidden md:inline">Partilhar</span>
               </button>
             </>
           )}
@@ -1409,7 +1436,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShortcutsHelpOpen((v) => !v)}
-            className="hidden sm:flex p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-white"
+            className="hidden sm:flex p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-white shrink-0"
             title="Atalhos de teclado NVR"
           >
             <Keyboard className="w-4 h-4" />
@@ -1430,7 +1457,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95"
+            className="hidden sm:flex px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs items-center gap-1.5 shadow-md active:scale-95 shrink-0"
           >
             <FolderOpen className="w-4 h-4 shrink-0" />
             <span>Abrir GPX</span>
@@ -1439,14 +1466,14 @@ export default function App() {
           <button
             type="button"
             onClick={() => setDriveModalOpen(true)}
-            className={`px-3 py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 ${
+            className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0 ${
               driveToken
                 ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200'
                 : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
             }`}
           >
             <Cloud className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Google Drive</span>
+            <span>Drive</span>
           </button>
         </div>
       </header>
@@ -1480,14 +1507,29 @@ export default function App() {
 
       {/* Área Central */}
       <div className="flex-1 flex min-h-0 relative">
-        {/* Painel Esquerdo: Arquivo de Gravações + Top 5 Curvas */}
+        {/* Backdrop escuro em mobile quando a gaveta de logs está aberta */}
         {sidebarOpen && (
-          <aside className="w-72 sm:w-80 bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 z-20">
+          <div
+            onClick={() => setSidebarOpen(false)}
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] z-20 md:hidden"
+          />
+        )}
+
+        {/* Painel Esquerdo: Gaveta sobreposta em Mobile (<md) | Painel fixo em Desktop (md+) */}
+        {sidebarOpen && (
+          <aside className="absolute md:static inset-y-0 left-0 w-[86vw] max-w-xs md:w-80 bg-slate-900/98 md:bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 z-30 md:z-20 shadow-2xl md:shadow-none">
             <div className="p-2.5 border-b border-slate-800 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
                   Arquivo de Logs ({sessions.length})
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  className="md:hidden px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-black"
+                >
+                  Fechar ✕
+                </button>
                 {activeSession && activeSession.source === 'local' && googleClientId.trim() && (
                   <button
                     type="button"
@@ -1520,7 +1562,10 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    onClick={() => setActiveSessionId(item.id)}
+                    onClick={() => {
+                      setActiveSessionId(item.id);
+                      if (window.innerWidth < 768) setSidebarOpen(false);
+                    }}
                     className={`p-2.5 rounded-xl border cursor-pointer transition-all ${
                       selected
                         ? 'bg-slate-800 border-amber-400 shadow-md'
@@ -1621,6 +1666,7 @@ export default function App() {
                       onClick={() => {
                         setIsPlaying(false);
                         setCurrentIndex(c.pointIndex);
+                        if (window.innerWidth < 768) setSidebarOpen(false);
                       }}
                       className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-[11px] transition-colors"
                     >
@@ -1652,6 +1698,7 @@ export default function App() {
                           setIsPlaying(false);
                           setSubStepProgress(0);
                           setCurrentIndex(st.endPointIndex);
+                          if (window.innerWidth < 768) setSidebarOpen(false);
                         }}
                         className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-[11px] transition-colors"
                         title="Saltar diretamente para a retomada após esta paragem"
@@ -1675,8 +1722,8 @@ export default function App() {
         <main className="flex-1 relative min-w-0 bg-slate-950">
           <div ref={mapContainerRef} className="w-full h-full" />
 
-          {/* Controlos flutuantes no canto superior esquerdo */}
-          <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
+          {/* Controlos flutuantes no canto superior esquerdo (scroll horizontal limpo no telemóvel) */}
+          <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 right-2.5 sm:right-3 z-10 flex items-center sm:flex-wrap gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto sm:pointer-events-none pb-1 sm:pb-0">
             {/* Cor do Traçado */}
             <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
               <button
@@ -1832,8 +1879,22 @@ export default function App() {
             </div>
           )}
 
+          {/* Botão compacto para abrir/fechar legenda no telemóvel */}
+          <button
+            type="button"
+            onClick={() => setMobileLegendOpen((v) => !v)}
+            className="sm:hidden absolute bottom-2.5 left-2.5 z-10 bg-slate-900/95 border border-slate-700 rounded-xl px-2.5 py-1.5 text-[10px] font-extrabold text-slate-200 flex items-center gap-1.5 shadow-lg"
+          >
+            <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
+            <span>{mobileLegendOpen ? 'Ocultar Legenda' : 'Legenda'}</span>
+          </button>
+
           {/* Legenda compacta da escala de cores + aura travagem/aceleração */}
-          <div className="absolute bottom-3 left-3 z-10 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-300 flex flex-wrap items-center gap-2.5 shadow-lg">
+          <div
+            className={`${
+              mobileLegendOpen ? 'flex bottom-11 left-2.5 right-2.5' : 'hidden'
+            } sm:flex absolute sm:bottom-3 sm:left-3 sm:right-auto z-10 bg-slate-900/95 sm:bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-300 flex-wrap items-center gap-2 sm:gap-2.5 shadow-lg`}
+          >
             {colorMode === 'lean' ? (
               <>
                 <span className="flex items-center gap-1">
@@ -1876,10 +1937,10 @@ export default function App() {
 
       {/* Consola Inferior: Gráfico de Perfil Interativo + Controlos + Mostradores */}
       {activeSession && currentPoint && (
-        <section className="bg-slate-900 border-t border-slate-800 p-2.5 sm:p-3 space-y-2.5 z-30 shrink-0">
+        <section className="bg-slate-900 border-t border-slate-800 p-2 sm:p-3 space-y-2 sm:space-y-2.5 z-30 shrink-0">
           {/* Linha 1: Cabeçalho temporal + Gráfico Interativo de Velocidade e Altitude */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-amber-400" />
                 <strong>{formatarHoraCurta(currentPoint.timestampISO)}</strong>
@@ -1888,6 +1949,57 @@ export default function App() {
                   {formatarDuracaoSegundos(activeSession.durationSec)})
                 </span>
               </span>
+
+              {/* Badges Dinâmicos de Clima & Tráfego Registados no GPX */}
+              {(currentPoint.tempC !== null ||
+                currentPoint.weatherText ||
+                currentPoint.trafficLevel) && (
+                <div className="flex flex-wrap items-center gap-1.5 font-sans">
+                  {(currentPoint.tempC !== null || currentPoint.weatherText) && (
+                    <span
+                      className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold flex items-center gap-1"
+                      title={`Meteorologia registada${
+                        currentPoint.humidityPct !== null
+                          ? ` • Humidade: ${currentPoint.humidityPct}%`
+                          : ''
+                      }`}
+                    >
+                      <CloudSun className="w-3 h-3 text-sky-300 shrink-0" />
+                      <span>
+                        {currentPoint.tempC !== null ? `${currentPoint.tempC.toFixed(1)}°C` : ''}
+                        {currentPoint.weatherText ? ` • ${currentPoint.weatherText}` : ''}
+                      </span>
+                      {currentPoint.windKmh !== null && (
+                        <span className="inline-flex items-center gap-0.5 text-sky-300/90 ml-1">
+                          <Wind className="w-2.5 h-2.5" />
+                          {currentPoint.windKmh} km/h
+                        </span>
+                      )}
+                    </span>
+                  )}
+
+                  {currentPoint.trafficLevel && (
+                    <span
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold flex items-center gap-1 capitalize ${
+                        currentPoint.trafficLevel === 'livre'
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                          : currentPoint.trafficLevel === 'moderado'
+                          ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                          : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                      }`}
+                      title={
+                        currentPoint.trafficSource
+                          ? `Fonte: ${currentPoint.trafficSource}`
+                          : 'Estado do tráfego registado'
+                      }
+                    >
+                      <Activity className="w-3 h-3 shrink-0" />
+                      <span>Tráfego {currentPoint.trafficLevel}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+
               <span>
                 {currentPoint.distFromStartKm.toFixed(1)} km / {activeSession.distanceKm} km
               </span>
@@ -1992,22 +2104,22 @@ export default function App() {
             </div>
 
             {/* Mostradores Telemetria */}
-            <div className="lg:col-span-7 grid grid-cols-3 gap-2">
+            <div className="lg:col-span-7 grid grid-cols-3 gap-1.5 sm:gap-2">
               {/* Velocímetro */}
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2.5 flex items-center justify-between">
-                <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                    <Gauge className="w-3.5 h-3.5 text-sky-400" />
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2 sm:p-2.5 flex flex-col sm:flex-row items-center justify-between text-center sm:text-left">
+                <div className="w-full">
+                  <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center justify-center sm:justify-start gap-1">
+                    <Gauge className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-400 shrink-0" />
                     <span>Velocidade</span>
                   </div>
-                  <div className="flex items-baseline gap-1 mt-0.5">
-                    <span className="text-2xl sm:text-3xl font-black text-white leading-none">
+                  <div className="flex items-baseline justify-center sm:justify-start gap-1 mt-1 sm:mt-0.5">
+                    <span className="text-xl sm:text-3xl font-black text-white leading-none">
                       {currentPoint.speedKmh}
                     </span>
-                    <span className="text-[11px] font-bold text-slate-400">km/h</span>
+                    <span className="text-[10px] sm:text-[11px] font-bold text-slate-400">km/h</span>
                   </div>
-                  <div className="text-[10px] font-bold text-slate-400 mt-1">
-                    Máx: <span className="text-sky-300">{activeSession.maxSpeedKmh} km/h</span>
+                  <div className="text-[9px] sm:text-[10px] font-bold text-slate-400 mt-1 truncate">
+                    Máx: <span className="text-sky-300">{activeSession.maxSpeedKmh}</span>
                   </div>
                 </div>
               </div>
@@ -2022,18 +2134,18 @@ export default function App() {
               />
 
               {/* Altitude & Rumo */}
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2.5 flex flex-col justify-between">
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between text-center sm:text-left">
                 <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                    <Mountain className="w-3.5 h-3.5 text-emerald-400" />
+                  <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center justify-center sm:justify-start gap-1">
+                    <Mountain className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
                     <span>Altitude</span>
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-emerald-300 mt-0.5 leading-none">
+                  <div className="text-lg sm:text-2xl font-black text-emerald-300 mt-1 sm:mt-0.5 leading-none">
                     {currentPoint.ele !== null ? `${currentPoint.ele} m` : '-- m'}
                   </div>
                 </div>
-                <div className="text-[10px] font-bold text-slate-400 flex items-center justify-between gap-1 mt-1">
-                  <span className="flex items-center gap-1">
+                <div className="text-[9px] sm:text-[10px] font-bold text-slate-400 flex items-center justify-center sm:justify-between gap-1.5 mt-1">
+                  <span className="flex items-center gap-0.5 sm:gap-1">
                     <Compass className="w-3 h-3 text-amber-400" />
                     {currentPoint.headingDeg}°
                   </span>

@@ -28,14 +28,14 @@ export const LeanHorizonGauge: React.FC<LeanHorizonGaugeProps> = ({
 
   return (
     <div
-      className={`rounded-2xl border p-2.5 flex items-center justify-between gap-2.5 transition-colors ${
+      className={`rounded-2xl border p-2 sm:p-2.5 flex flex-col sm:flex-row items-center justify-between gap-1 sm:gap-2.5 transition-colors ${
         isWarning
           ? 'bg-rose-950/90 border-rose-500'
           : 'bg-slate-950/95 border-slate-800'
       }`}
     >
       {/* Horizonte Visual SVG */}
-      <div className="relative w-16 sm:w-20 h-14 rounded-xl bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0">
+      <div className="relative w-full sm:w-20 h-10 sm:h-14 rounded-xl bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0">
         <svg viewBox="0 0 100 70" className="w-full h-full">
           <path
             d="M 15 55 A 38 38 0 0 1 85 55"
@@ -73,28 +73,30 @@ export const LeanHorizonGauge: React.FC<LeanHorizonGaugeProps> = ({
       </div>
 
       {/* Valores numéricos */}
-      <div className="flex-1 min-w-0">
-        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-          Inclinação (Lean)
+      <div className="w-full sm:flex-1 min-w-0 text-center sm:text-left">
+        <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 truncate">
+          <span className="sm:hidden">Inclinação</span>
+          <span className="hidden sm:inline">Inclinação (Lean)</span>
         </div>
-        <div className="flex items-baseline gap-1.5 mt-0.5">
+        <div className="flex items-baseline justify-center sm:justify-start gap-1 sm:gap-1.5 mt-0.5">
           <span
-            className={`text-xl sm:text-2xl font-black leading-none ${
+            className={`text-lg sm:text-2xl font-black leading-none ${
               isWarning ? 'text-rose-300' : 'text-amber-300'
             }`}
           >
             {absDeg}°
           </span>
           <span
-            className={`text-xs font-extrabold ${
+            className={`text-[10px] sm:text-xs font-extrabold ${
               isWarning ? 'text-rose-200' : 'text-slate-300'
             }`}
           >
             {sideLabel}
           </span>
         </div>
-        <div className="text-[10px] font-bold text-slate-400 mt-1 truncate">
-          Máx: <span className="text-sky-300">{maxLeftDeg}°E</span> /{' '}
+        <div className="text-[9px] sm:text-[10px] font-bold text-slate-400 mt-0.5 sm:mt-1 truncate">
+          <span className="hidden sm:inline">Máx: </span>
+          <span className="text-sky-300">{maxLeftDeg}°E</span> /{' '}
           <span className="text-amber-300">{maxRightDeg}°D</span>
         </div>
       </div>
