@@ -1,132 +1,116 @@
 import React from 'react';
 
 interface LeanHorizonGaugeProps {
-  leanDeg: number;
-  maxLeftDeg: number;
-  maxRightDeg: number;
-  gLongitudinal?: number;
-  gLateral?: number;
+  speed: number;
+  leanAngle: number;
+  maxLeanLeft?: number;
+  maxLeanRight?: number;
+  maxSpeed?: number;
 }
 
 export const LeanHorizonGauge: React.FC<LeanHorizonGaugeProps> = ({
-  leanDeg,
-  maxLeftDeg,
-  maxRightDeg,
-  gLongitudinal = 0,
-  gLateral = 0,
+  speed = 0,
+  leanAngle = 0,
+  maxLeanLeft = 0,
+  maxLeanRight = 0,
+  maxSpeed = 200,
 }) => {
-  const safeLean = typeof leanDeg === 'number' && Number.isFinite(leanDeg) ? leanDeg : 0;
-  const safeGLong = typeof gLongitudinal === 'number' && Number.isFinite(gLongitudinal) ? gLongitudinal : 0;
-  const safeGLat = typeof gLateral === 'number' && Number.isFinite(gLateral) ? gLateral : 0;
-  const clamped = Math.max(-55, Math.min(55, safeLean));
-  const absDeg = Math.abs(Math.round(safeLean));
-  const isWarning = absDeg >= 40;
-  const sideLabel = safeLean < -1 ? 'ESQ' : safeLean > 1 ? 'DIR' : 'CENTRO';
+  // Cálculo do arco do velocímetro (240 graus de abertura, de -210° a +30°)
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const arcFraction = 240 / 360;
+  const totalArc = circumference * arcFraction;
+  const clampedSpeed = Math.min(Math.max(speed, 0), maxSpeed);
+  const progress = clampedSpeed / maxSpeed;
+  const strokeDashoffset = totalArc - progress * totalArc;
 
-  // Posição da bolha de força G (círculo de 44x44px)
-  const gX = Math.max(-14, Math.min(14, safeGLat * 14));
-  const gY = Math.max(-14, Math.min(14, -safeGLong * 14)); // travagem puxa para cima (-Y)
-  const isBraking = safeGLong <= -0.18;
-  const isAccelerating = safeGLong >= 0.18;
+  const absLean = Math.abs(Math.round(leanAngle));
+  const leanDirection = leanAngle < -1 ? 'E' : leanAngle > 1 ? 'D' : '';
 
   return (
-    <div
-      className={`rounded-2xl border p-2 sm:p-2.5 flex flex-col sm:flex-row items-center justify-between gap-1 sm:gap-2.5 transition-colors ${
-        isWarning
-          ? 'bg-rose-950/90 border-rose-500'
-          : 'bg-slate-950/95 border-slate-800'
-      }`}
-    >
-      {/* Horizonte Visual SVG */}
-      <div className="relative w-full sm:w-20 h-10 sm:h-14 rounded-xl bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0">
-        <svg viewBox="0 0 100 70" className="w-full h-full">
-          <path
-            d="M 15 55 A 38 38 0 0 1 85 55"
+    <div className="flex items-center gap-3">
+      {/* Mostrador Circular de Velocidade (Estilo TFT) */}
+      <div className="relative flex h-28 w-28 shrink-0 items-center justify-center rounded-full border border-white/10 bg-[#0d1015]/95 shadow-inner">
+        <svg className="h-full w-full -rotate-[210deg]" viewBox="0 0 110 110">
+          {/* Arco de Fundo */}
+          <circle
+            cx="55"
+            cy="55"
+            r={radius}
             fill="none"
-            stroke="#334155"
-            strokeWidth="3"
+            stroke="rgba(255,255,255,0.08)"
+            strokeWidth="7"
+            strokeDasharray={`${totalArc} ${circumference}`}
             strokeLinecap="round"
           />
-          <circle cx="20" cy="34" r="2.2" fill="#f43f5e" />
-          <circle cx="80" cy="34" r="2.2" fill="#f43f5e" />
-          <line x1="50" y1="14" x2="50" y2="20" stroke="#94a3b8" strokeWidth="2" />
-
-          <g transform={`rotate(${clamped} 50 52)`}>
-            <line
-              x1="14"
-              y1="52"
-              x2="86"
-              y2="52"
-              stroke={isWarning ? '#fb7185' : '#f59e0b'}
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-            <line
-              x1="50"
-              y1="24"
-              x2="50"
-              y2="52"
-              stroke={isWarning ? '#fda4af' : '#38bdf8'}
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
-            <circle cx="50" cy="23" r="4" fill={isWarning ? '#f43f5e' : '#f59e0b'} />
-          </g>
-        </svg>
-      </div>
-
-      {/* Valores numéricos */}
-      <div className="w-full sm:flex-1 min-w-0 text-center sm:text-left">
-        <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 truncate">
-          <span className="sm:hidden">Inclinação</span>
-          <span className="hidden sm:inline">Inclinação (Lean)</span>
-        </div>
-        <div className="flex items-baseline justify-center sm:justify-start gap-1 sm:gap-1.5 mt-0.5">
-          <span
-            className={`text-lg sm:text-2xl font-black leading-none ${
-              isWarning ? 'text-rose-300' : 'text-amber-300'
-            }`}
-          >
-            {absDeg}°
-          </span>
-          <span
-            className={`text-[10px] sm:text-xs font-extrabold ${
-              isWarning ? 'text-rose-200' : 'text-slate-300'
-            }`}
-          >
-            {sideLabel}
-          </span>
-        </div>
-        <div className="text-[9px] sm:text-[10px] font-bold text-slate-400 mt-0.5 sm:mt-1 truncate">
-          <span className="hidden sm:inline">Máx: </span>
-          <span className="text-sky-300">{maxLeftDeg}°E</span> /{' '}
-          <span className="text-amber-300">{maxRightDeg}°D</span>
-        </div>
-      </div>
-
-      {/* Bolha de Força G (Longitudinal & Lateral) */}
-      <div
-        className="hidden sm:flex flex-col items-center justify-center shrink-0"
-        title={`Força G: ${safeGLong >= 0 ? '+' : ''}${safeGLong.toFixed(2)}G Long / ${safeGLat >= 0 ? '+' : ''}${safeGLat.toFixed(2)}G Lat`}
-      >
-        <div className="relative w-11 h-11 rounded-full bg-slate-900 border border-slate-700 flex items-center justify-center">
-          <div className="absolute inset-2 rounded-full border border-slate-800" />
-          <div className="absolute w-full h-[1px] bg-slate-800" />
-          <div className="absolute h-full w-[1px] bg-slate-800" />
-          <div
-            className={`w-2.5 h-2.5 rounded-full transition-transform duration-150 shadow ${
-              isBraking
-                ? 'bg-rose-500 shadow-rose-500/80'
-                : isAccelerating
-                ? 'bg-emerald-400 shadow-emerald-400/80'
-                : 'bg-amber-400 shadow-amber-400/80'
-            }`}
-            style={{ transform: `translate(${gX}px, ${gY}px)` }}
+          {/* Arco de Progresso Âmbar */}
+          <circle
+            cx="55"
+            cy="55"
+            r={radius}
+            fill="none"
+            stroke="url(#amberGaugeGrad)"
+            strokeWidth="7"
+            strokeDasharray={`${totalArc} ${circumference}`}
+            strokeDashoffset={strokeDashoffset}
+            strokeLinecap="round"
+            className="transition-all duration-150 ease-out"
           />
+          <defs>
+            <linearGradient id="amberGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#d97706" />
+              <stop offset="65%" stopColor="#f59e0b" />
+              <stop offset="100%" stopColor="#fbbf24" />
+            </linearGradient>
+          </defs>
+        </svg>
+
+        {/* Leitura Digital Central */}
+        <div className="absolute inset-0 flex flex-col items-center justify-center pt-1">
+          <span className="text-3xl font-extrabold tracking-tight text-white tabular-nums">
+            {Math.round(speed)}
+          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-amber-400/90">
+            km/h
+          </span>
         </div>
-        <span className="text-[9px] font-mono font-bold text-slate-400 mt-0.5">
-          {Math.hypot(safeGLong, safeGLat).toFixed(2)}G
-        </span>
+      </div>
+
+      {/* Cartão Compacto de Inclinação (Lean Angle) */}
+      <div className="cockpit-card flex h-28 min-w-[108px] flex-col justify-between p-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            Incline
+          </span>
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_#f59e0b]" />
+        </div>
+
+        {/* Horizonte Artificial + Silhueta Dinâmica */}
+        <div className="relative my-1 flex h-10 items-center justify-center overflow-hidden rounded-md bg-black/40">
+          {/* Linha de Horizonte */}
+          <div
+            className="h-[1px] w-20 bg-white/15 transition-transform duration-150"
+            style={{ transform: `rotate(${-leanAngle}deg)` }}
+          />
+          {/* Indicador Central da Moto */}
+          <div
+            className="absolute flex flex-col items-center transition-transform duration-150"
+            style={{ transform: `rotate(${leanAngle}deg)` }}
+          >
+            <div className="h-4 w-1 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.8)]" />
+            <div className="mt-0.5 h-1.5 w-4 rounded-sm bg-zinc-300" />
+          </div>
+        </div>
+
+        {/* Ângulo Atual e Máximos */}
+        <div className="flex items-baseline justify-between">
+          <span className="text-sm font-bold text-amber-400 tabular-nums">
+            {absLean}°{leanDirection}
+          </span>
+          <span className="text-[10px] font-medium text-zinc-400 tabular-nums">
+            {Math.round(maxLeanLeft)}°/{Math.round(maxLeanRight)}°
+          </span>
+        </div>
       </div>
     </div>
   );
