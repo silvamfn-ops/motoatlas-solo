@@ -173,10 +173,23 @@ export default function App() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           // Garantir retrocompatibilidade com sessões antigas guardadas
           return parsed.map((s) => {
-            const pts = s.points.map((p) => ({
+            const pts = (Array.isArray(s.points) ? s.points : []).map((p, idx) => ({
               ...p,
-              gLongitudinal: p.gLongitudinal ?? 0,
-              gLateral: p.gLateral ?? 0,
+              index: typeof p.index === 'number' ? p.index : idx,
+              ele: typeof p.ele === 'number' ? p.ele : null,
+              speedKmh: typeof p.speedKmh === 'number' ? p.speedKmh : 0,
+              leanDeg: typeof p.leanDeg === 'number' ? p.leanDeg : 0,
+              headingDeg: typeof p.headingDeg === 'number' ? p.headingDeg : 0,
+              distFromStartKm: typeof p.distFromStartKm === 'number' ? p.distFromStartKm : 0,
+              gLongitudinal: typeof p.gLongitudinal === 'number' ? p.gLongitudinal : 0,
+              gLateral: typeof p.gLateral === 'number' ? p.gLateral : 0,
+              tempC: typeof p.tempC === 'number' ? p.tempC : null,
+              windKmh: typeof p.windKmh === 'number' ? p.windKmh : null,
+              humidityPct: typeof p.humidityPct === 'number' ? p.humidityPct : null,
+              weatherCode: typeof p.weatherCode === 'number' ? p.weatherCode : null,
+              weatherText: p.weatherText ?? null,
+              trafficLevel: p.trafficLevel ?? null,
+              trafficSource: p.trafficSource ?? null,
             }));
             const stops = s.stops ?? detetarParagens(pts);
             const distribution = s.distribution ?? calcularDistribuicao(pts);
@@ -324,12 +337,14 @@ export default function App() {
       leanDeg: Math.round(p1.leanDeg + (p2.leanDeg - p1.leanDeg) * t),
       headingDeg: interpHeading,
       distFromStartKm: Number(
-        (p1.distFromStartKm + (p2.distFromStartKm - p1.distFromStartKm) * t).toFixed(2)
+        ((p1.distFromStartKm ?? 0) + ((p2.distFromStartKm ?? 0) - (p1.distFromStartKm ?? 0)) * t).toFixed(2)
       ),
       gLongitudinal: Number(
-        (p1.gLongitudinal + (p2.gLongitudinal - p1.gLongitudinal) * t).toFixed(2)
+        ((p1.gLongitudinal ?? 0) + ((p2.gLongitudinal ?? 0) - (p1.gLongitudinal ?? 0)) * t).toFixed(2)
       ),
-      gLateral: Number((p1.gLateral + (p2.gLateral - p1.gLateral) * t).toFixed(2)),
+      gLateral: Number(
+        ((p1.gLateral ?? 0) + ((p2.gLateral ?? 0) - (p1.gLateral ?? 0)) * t).toFixed(2)
+      ),
     };
   }, [activeSession, currentIndex, subStepProgress]);
 
@@ -1856,7 +1871,7 @@ export default function App() {
                 <p className="text-[11px] text-slate-300 leading-snug">{activeWaypointCard.desc}</p>
               )}
               <div className="text-[10px] font-mono text-purple-300/80">
-                km {activeWaypointCard.distFromStartKm.toFixed(1)}
+                km {Number(activeWaypointCard.distFromStartKm ?? 0).toFixed(1)}
               </div>
             </div>
           )}
@@ -1951,25 +1966,25 @@ export default function App() {
               </span>
 
               {/* Badges Dinâmicos de Clima & Tráfego Registados no GPX */}
-              {(currentPoint.tempC !== null ||
+              {(typeof currentPoint.tempC === 'number' ||
                 currentPoint.weatherText ||
                 currentPoint.trafficLevel) && (
                 <div className="flex flex-wrap items-center gap-1.5 font-sans">
-                  {(currentPoint.tempC !== null || currentPoint.weatherText) && (
+                  {(typeof currentPoint.tempC === 'number' || currentPoint.weatherText) && (
                     <span
                       className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold flex items-center gap-1"
                       title={`Meteorologia registada${
-                        currentPoint.humidityPct !== null
+                        typeof currentPoint.humidityPct === 'number'
                           ? ` • Humidade: ${currentPoint.humidityPct}%`
                           : ''
                       }`}
                     >
                       <CloudSun className="w-3 h-3 text-sky-300 shrink-0" />
                       <span>
-                        {currentPoint.tempC !== null ? `${currentPoint.tempC.toFixed(1)}°C` : ''}
+                        {typeof currentPoint.tempC === 'number' ? `${currentPoint.tempC.toFixed(1)}°C` : ''}
                         {currentPoint.weatherText ? ` • ${currentPoint.weatherText}` : ''}
                       </span>
-                      {currentPoint.windKmh !== null && (
+                      {typeof currentPoint.windKmh === 'number' && (
                         <span className="inline-flex items-center gap-0.5 text-sky-300/90 ml-1">
                           <Wind className="w-2.5 h-2.5" />
                           {currentPoint.windKmh} km/h
@@ -2001,7 +2016,7 @@ export default function App() {
               )}
 
               <span>
-                {currentPoint.distFromStartKm.toFixed(1)} km / {activeSession.distanceKm} km
+                {Number(currentPoint.distFromStartKm ?? 0).toFixed(1)} km / {Number(activeSession.distanceKm ?? 0)} km
               </span>
             </div>
 

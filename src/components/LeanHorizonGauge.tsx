@@ -15,16 +15,19 @@ export const LeanHorizonGauge: React.FC<LeanHorizonGaugeProps> = ({
   gLongitudinal = 0,
   gLateral = 0,
 }) => {
-  const clamped = Math.max(-55, Math.min(55, leanDeg));
-  const absDeg = Math.abs(Math.round(leanDeg));
+  const safeLean = typeof leanDeg === 'number' && Number.isFinite(leanDeg) ? leanDeg : 0;
+  const safeGLong = typeof gLongitudinal === 'number' && Number.isFinite(gLongitudinal) ? gLongitudinal : 0;
+  const safeGLat = typeof gLateral === 'number' && Number.isFinite(gLateral) ? gLateral : 0;
+  const clamped = Math.max(-55, Math.min(55, safeLean));
+  const absDeg = Math.abs(Math.round(safeLean));
   const isWarning = absDeg >= 40;
-  const sideLabel = leanDeg < -1 ? 'ESQ' : leanDeg > 1 ? 'DIR' : 'CENTRO';
+  const sideLabel = safeLean < -1 ? 'ESQ' : safeLean > 1 ? 'DIR' : 'CENTRO';
 
   // Posição da bolha de força G (círculo de 44x44px)
-  const gX = Math.max(-14, Math.min(14, gLateral * 14));
-  const gY = Math.max(-14, Math.min(14, -gLongitudinal * 14)); // travagem puxa para cima (-Y)
-  const isBraking = gLongitudinal <= -0.18;
-  const isAccelerating = gLongitudinal >= 0.18;
+  const gX = Math.max(-14, Math.min(14, safeGLat * 14));
+  const gY = Math.max(-14, Math.min(14, -safeGLong * 14)); // travagem puxa para cima (-Y)
+  const isBraking = safeGLong <= -0.18;
+  const isAccelerating = safeGLong >= 0.18;
 
   return (
     <div
@@ -104,7 +107,7 @@ export const LeanHorizonGauge: React.FC<LeanHorizonGaugeProps> = ({
       {/* Bolha de Força G (Longitudinal & Lateral) */}
       <div
         className="hidden sm:flex flex-col items-center justify-center shrink-0"
-        title={`Força G: ${gLongitudinal >= 0 ? '+' : ''}${gLongitudinal.toFixed(2)}G Long / ${gLateral >= 0 ? '+' : ''}${gLateral.toFixed(2)}G Lat`}
+        title={`Força G: ${safeGLong >= 0 ? '+' : ''}${safeGLong.toFixed(2)}G Long / ${safeGLat >= 0 ? '+' : ''}${safeGLat.toFixed(2)}G Lat`}
       >
         <div className="relative w-11 h-11 rounded-full bg-slate-900 border border-slate-700 flex items-center justify-center">
           <div className="absolute inset-2 rounded-full border border-slate-800" />
@@ -122,7 +125,7 @@ export const LeanHorizonGauge: React.FC<LeanHorizonGaugeProps> = ({
           />
         </div>
         <span className="text-[9px] font-mono font-bold text-slate-400 mt-0.5">
-          {Math.hypot(gLongitudinal, gLateral).toFixed(2)}G
+          {Math.hypot(safeGLong, safeGLat).toFixed(2)}G
         </span>
       </div>
     </div>
