@@ -35,6 +35,7 @@ import {
   Square,
   Coffee,
   Keyboard,
+  Building2,
 } from 'lucide-react';
 import {
   calcularDistribuicao,
@@ -218,6 +219,7 @@ export default function App() {
   const [mapStyleMode, setMapStyleMode] = useState<MapStyleMode>('dark');
   const [followCamera, setFollowCamera] = useState<boolean>(true);
   const [camera3D, setCamera3D] = useState<boolean>(false);
+  const [buildings3D, setBuildings3D] = useState<boolean>(true);
   const [trailingGlow, setTrailingGlow] = useState<boolean>(true);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -415,84 +417,196 @@ export default function App() {
     }
   }, [currentIndex, activeSession, activeWaypointCard]);
 
-  // Construção do estilo de mapa base
-  const getMapStyleObject = useCallback((mode: MapStyleMode): any => {
-    if (mode === 'satellite') {
+  // Construção do estilo de mapa base (com Edifícios 3D via OpenFreeMap)
+  const getMapStyleObject = useCallback(
+    (mode: MapStyleMode, show3DBuildings: boolean): any => {
+      const building3DLayer: any = {
+        id: 'buildings-3d',
+        type: 'fill-extrusion',
+        source: 'openmaptiles',
+        'source-layer': 'building',
+        minzoom: 13.5,
+        layout: {
+          visibility: show3DBuildings ? 'visible' : 'none',
+        },
+        paint: {
+          'fill-extrusion-color':
+            mode === 'dark'
+              ? [
+                  'interpolate',
+                  ['linear'],
+                  ['coalesce', ['get', 'render_height'], 8],
+                  0,
+                  '#162033',
+                  25,
+                  '#1e293b',
+                  60,
+                  '#334155',
+                ]
+              : mode === 'satellite'
+              ? '#cbd5e1'
+              : [
+                  'interpolate',
+                  ['linear'],
+                  ['coalesce', ['get', 'render_height'], 8],
+                  0,
+                  '#cbd5e1',
+                  30,
+                  '#94a3b8',
+                ],
+          'fill-extrusion-height': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            13.5,
+            0,
+            14.2,
+            ['coalesce', ['get', 'render_height'], 6],
+          ],
+          'fill-extrusion-base': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            13.5,
+            0,
+            14.2,
+            ['coalesce', ['get', 'render_min_height'], 0],
+          ],
+          'fill-extrusion-opacity': mode === 'satellite' ? 0.52 : mode === 'streets' ? 0.72 : 0.84,
+        },
+      };
+
+      if (mode === 'satellite') {
+        return {
+          version: 8,
+          light: { anchor: 'viewport', color: '#ffffff', intensity: 0.45 },
+          sources: {
+            esri: {
+              type: 'raster',
+              tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+              ],
+              tileSize: 256,
+              attribution: '© Esri World Imagery',
+            },
+            openmaptiles: {
+              type: 'vector',
+              url: 'https://tiles.openfreemap.org/planet',
+              attribution: '© OpenStreetMap • OpenFreeMap',
+            },
+          },
+          layers: [{ id: 'base-layer', type: 'raster', source: 'esri' }, building3DLayer],
+        };
+      }
+      if (mode === 'streets') {
+        return {
+          version: 8,
+          light: { anchor: 'viewport', color: '#ffffff', intensity: 0.4 },
+          sources: {
+            osm: {
+              type: 'raster',
+              tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+              tileSize: 256,
+              attribution: '© OpenStreetMap',
+            },
+            openmaptiles: {
+              type: 'vector',
+              url: 'https://tiles.openfreemap.org/planet',
+              attribution: '© OpenStreetMap • OpenFreeMap',
+            },
+          },
+          layers: [{ id: 'base-layer', type: 'raster', source: 'osm' }, building3DLayer],
+        };
+      }
       return {
         version: 8,
+        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+        light: { anchor: 'viewport', color: '#93c5fd', intensity: 0.35 },
         sources: {
-          esri: {
-            type: 'raster',
-            tiles: [
-              'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-            ],
-            tileSize: 256,
-            attribution: '© Esri World Imagery',
+          openmaptiles: {
+            type: 'vector',
+            url: 'https://tiles.openfreemap.org/planet',
+            attribution: '© OpenStreetMap • OpenFreeMap',
           },
         },
-        layers: [{ id: 'base-layer', type: 'raster', source: 'esri' }],
+        layers: [
+          { id: 'background', type: 'background', paint: { 'background-color': '#090d16' } },
+          {
+            id: 'water',
+            type: 'fill',
+            source: 'openmaptiles',
+            'source-layer': 'water',
+            paint: { 'fill-color': '#0f172a' },
+          },
+          {
+            id: 'landuse',
+            type: 'fill',
+            source: 'openmaptiles',
+            'source-layer': 'landuse',
+            paint: { 'fill-color': '#0d1424', 'fill-opacity': 0.6 },
+          },
+          {
+            id: 'park',
+            type: 'fill',
+            source: 'openmaptiles',
+            'source-layer': 'park',
+            paint: { 'fill-color': '#0b1922', 'fill-opacity': 0.5 },
+          },
+          {
+            id: 'roads-minor',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            filter: ['!in', 'class', 'motorway', 'trunk', 'primary'],
+            paint: { 'line-color': '#1e293b', 'line-width': 1 },
+          },
+          {
+            id: 'roads-secondary',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            filter: ['in', 'class', 'primary', 'trunk'],
+            paint: { 'line-color': '#334155', 'line-width': 1.8 },
+          },
+          {
+            id: 'roads-major',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            filter: ['==', 'class', 'motorway'],
+            paint: { 'line-color': '#475569', 'line-width': 2.5 },
+          },
+          building3DLayer,
+          {
+            id: 'road-labels',
+            type: 'symbol',
+            source: 'openmaptiles',
+            'source-layer': 'transportation_name',
+            layout: {
+              'symbol-placement': 'line',
+              'text-field': '{name:latin}',
+              'text-font': ['Noto Sans Regular'],
+              'text-size': 10,
+            },
+            paint: { 'text-color': '#64748b', 'text-halo-color': '#090d16', 'text-halo-width': 1 },
+          },
+          {
+            id: 'place-labels',
+            type: 'symbol',
+            source: 'openmaptiles',
+            'source-layer': 'place',
+            layout: {
+              'text-field': '{name:latin}',
+              'text-font': ['Noto Sans Regular'],
+              'text-size': 12,
+            },
+            paint: { 'text-color': '#94a3b8', 'text-halo-color': '#090d16', 'text-halo-width': 1.2 },
+          },
+        ],
       };
-    }
-    if (mode === 'streets') {
-      return {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '© OpenStreetMap',
-          },
-        },
-        layers: [{ id: 'base-layer', type: 'raster', source: 'osm' }],
-      };
-    }
-    return {
-      version: 8,
-      glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          url: 'https://tiles.openfreemap.org/planet',
-          attribution: '© OpenStreetMap • OpenFreeMap',
-        },
-      },
-      layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#090d16' } },
-        { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', paint: { 'fill-color': '#0f172a' } },
-        { id: 'landuse', type: 'fill', source: 'openmaptiles', 'source-layer': 'landuse', paint: { 'fill-color': '#0d1424', 'fill-opacity': 0.6 } },
-        { id: 'park', type: 'fill', source: 'openmaptiles', 'source-layer': 'park', paint: { 'fill-color': '#0b1922', 'fill-opacity': 0.5 } },
-        { id: 'roads-minor', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['!in', 'class', 'motorway', 'trunk', 'primary'], paint: { 'line-color': '#1e293b', 'line-width': 1 } },
-        { id: 'roads-secondary', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['in', 'class', 'primary', 'trunk'], paint: { 'line-color': '#334155', 'line-width': 1.8 } },
-        { id: 'roads-major', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['==', 'class', 'motorway'], paint: { 'line-color': '#475569', 'line-width': 2.5 } },
-        {
-          id: 'road-labels',
-          type: 'symbol',
-          source: 'openmaptiles',
-          'source-layer': 'transportation_name',
-          layout: {
-            'symbol-placement': 'line',
-            'text-field': '{name:latin}',
-            'text-font': ['Noto Sans Regular'],
-            'text-size': 10,
-          },
-          paint: { 'text-color': '#64748b', 'text-halo-color': '#090d16', 'text-halo-width': 1 },
-        },
-        {
-          id: 'place-labels',
-          type: 'symbol',
-          source: 'openmaptiles',
-          'source-layer': 'place',
-          layout: {
-            'text-field': '{name:latin}',
-            'text-font': ['Noto Sans Regular'],
-            'text-size': 12,
-          },
-          paint: { 'text-color': '#94a3b8', 'text-halo-color': '#090d16', 'text-halo-width': 1.2 },
-        },
-      ],
-    };
-  }, []);
+    },
+    []
+  );
 
   // Desenhar camadas do percurso, rasto dinâmico, sessão fantasma e marcadores no mapa
   const sincronizarCamadasPercurso = useCallback(
@@ -666,7 +780,7 @@ export default function App() {
     const initialPt = activeSession?.points[0];
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: getMapStyleObject(mapStyleMode),
+      style: getMapStyleObject(mapStyleMode, buildings3D),
       center: initialPt ? [initialPt.lng, initialPt.lat] : [-9.3906, 38.7975],
       zoom: 13,
       attributionControl: false,
@@ -726,11 +840,18 @@ export default function App() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.setStyle(getMapStyleObject(mapStyleMode));
+    map.setStyle(getMapStyleObject(mapStyleMode, buildings3D));
     map.once('styledata', () => {
       sincronizarCamadasPercurso(map);
     });
   }, [mapStyleMode, getMapStyleObject]);
+
+  // Alternar visibilidade dos Edifícios 3D instantaneamente
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getLayer('buildings-3d')) return;
+    map.setLayoutProperty('buildings-3d', 'visibility', buildings3D ? 'visible' : 'none');
+  }, [buildings3D]);
 
   // Atualizar traçado quando muda o cursor (rasto dinâmico), cor ou ghost
   useEffect(() => {
@@ -1201,7 +1322,7 @@ export default function App() {
                 MotoAtlas Replay • Studio
               </span>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300">
-                v3.0
+                v3.1
               </span>
             </div>
             <div className="text-sm font-extrabold text-white truncate">
@@ -1622,6 +1743,21 @@ export default function App() {
             >
               <Box className="w-3.5 h-3.5" />
               <span>{camera3D ? 'Câmara 3D' : 'Vista 2D'}</span>
+            </button>
+
+            {/* Edifícios 3D Volumétricos */}
+            <button
+              type="button"
+              onClick={() => setBuildings3D((b) => !b)}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 pointer-events-auto ${
+                buildings3D
+                  ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200'
+                  : 'bg-slate-900/95 border-slate-700 text-slate-400 hover:text-slate-200'
+              }`}
+              title="Ativar ou desativar edifícios volumétricos 3D no mapa"
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Edifícios 3D</span>
             </button>
 
             {/* Seguir Mota */}

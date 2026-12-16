@@ -1,4 +1,4 @@
-# MotoAtlas Replay • Studio v3.0
+# MotoAtlas Replay • Studio v3.1
 
 Leitor e estúdio de telemetria GPX 100% privado e otimizado para motociclismo.
 
@@ -15,3 +15,5 @@ Leitor e estúdio de telemetria GPX 100% privado e otimizado para motociclismo.
 npm install
 npm run dev
 ```
+
+- **Edifícios 3D Volumétricos:** Extrusão arquitetónica real em todos os estilos de mapa (Noite, Mapa e Satélite) via OpenFreeMap sem API key.
