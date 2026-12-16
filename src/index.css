@@ -8,10 +8,12 @@
   --border-amber: rgba(245, 158, 11, 0.5);
 }
 
-body {
-  background-color: var(--bg-cockpit);
-  color: #f8fafc;
-  font-feature-settings: "tnum" on, "lnum" on;
+@layer base {
+  body {
+    background-color: var(--bg-cockpit);
+    color: #f8fafc;
+    font-feature-settings: "tnum" on, "lnum" on;
+  }
 }
 
 .cockpit-panel {
