@@ -1,0 +1,24 @@
+{
+  "name": "MotoAtlas Replay • Arquivo & Telemetria NVR",
+  "short_name": "MotoAtlas Replay",
+  "description": "Leitor e arquivo de gravações GPX da MotoAtlas Solo com velocidade, inclinação e Google Drive",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#020617",
+  "theme_color": "#2B1218",
+  "icons": [
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-# MotoAtlas Replay • Studio v3.1
+# MotoAtlas Replay • Studio v3.3
 
 Leitor e estúdio de telemetria GPX 100% privado e otimizado para motociclismo.
 
@@ -17,3 +17,7 @@ npm run dev
 ```
 
 - **Edifícios 3D Volumétricos:** Extrusão arquitetónica real em todos os estilos de mapa (Noite, Mapa e Satélite) via OpenFreeMap sem API key.
+
+- **Telemetria Ambiental & Tráfego (v3.3):** Leitura automática de temperatura, vento, humidade, estado do tempo e nível de tráfego gravados pelo MotoAtlas Solo v2.8.0.
+
+- **Identidade Visual Unificada (v3.3):** Novo ícone oficial `MotoAtlas Replay` (bordô escuro e dourado) integrado na barra superior, favicon e ecrã inicial PWA (`apple-touch-icon.png` e `logo.png`).
