@@ -1,20 +1,179 @@
-<!doctype html>
-<html lang="pt-PT" style="background-color:#020617;color:#f8fafc;">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="MotoAtlas Replay" />
-    <meta name="theme-color" content="#2B1218" />
-    <link rel="icon" type="image/png" href="./favicon.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-    <link rel="manifest" href="./manifest.json" />
-    <title>MotoAtlas Replay • Arquivo & Telemetria NVR</title>
-  </head>
-  <body class="bg-slate-950 text-slate-50 antialiased selection:bg-amber-500 selection:text-slate-950" style="background-color:#020617;color:#f8fafc;margin:0;">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MotoAtlas Replay — Cockpit 3D</title>
+  <meta name="theme-color" content="#090d16" />
+  <link rel="manifest" href="manifest.json" />
+  
+  <!-- MapLibre GL JS (3D Terrain & Satellite Ready) -->
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Mapa 3D / Satélite em Ecrã Inteiro -->
+  <div id="map"></div>
+  <div class="map-vignette"></div>
+
+  <!-- Cabeçalho Flutuante Superior -->
+  <header class="top-hud">
+    <div class="brand-cluster">
+      <button id="toggleSidebarBtn" class="icon-btn" title="Alternar Lista de Rotas">
+        <i data-lucide="menu"></i>
+      </button>
+      <div class="brand-logo">
+        <span class="brand-dot"></span>
+        <h1>MOTOATLAS <span class="accent">REPLAY</span></h1>
+      </div>
+      <span class="badge-live" id="routeNameBadge">Demo Serra de Sintra — Cabo da Roca</span>
+    </div>
+
+    <div class="top-actions">
+      <!-- Seletor de Identidade da Mota -->
+      <div class="bike-pill" id="bikeBadge" title="Mota associada ao percurso">
+        <i data-lucide="bike"></i>
+        <span id="bikeNameLabel">BMW R 1250 GS Adventure</span>
+      </div>
+
+      <!-- Carregar GPX -->
+      <label for="gpxInput" class="action-pill primary" title="Importar ficheiro GPX">
+        <i data-lucide="upload"></i>
+        <span>Importar GPX</span>
+        <input type="file" id="gpxInput" accept=".gpx" hidden />
+      </label>
+
+      <!-- Alternar Vista 3D / Satélite -->
+      <button id="toggle3DBtn" class="icon-btn active" title="Inclinação 3D">
+        <i data-lucide="box"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- Painel Lateral Translúcido (Glassmorphism) -->
+  <aside id="sidebar" class="glass-sidebar">
+    <div class="sidebar-header">
+      <span class="section-label">ARQUIVO DE ROTAS</span>
+      <div class="search-box">
+        <i data-lucide="search"></i>
+        <input type="text" id="searchRoutes" placeholder="Filtrar percursos..." />
+      </div>
+    </div>
+
+    <div class="routes-list" id="routesList">
+      <!-- Preenchido via JS -->
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="mini-stat">
+        <span>DISTÂNCIA</span>
+        <strong id="statDist">42,8 km</strong>
+      </div>
+      <div class="mini-stat">
+        <span>GANHO ELEV.</span>
+        <strong id="statElev">+940 m</strong>
+      </div>
+      <div class="mini-stat">
+        <span>VEL. MÁX</span>
+        <strong id="statMaxSpd">118 km/h</strong>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Botão Central de Play Overlay (estilo vídeo) -->
+  <button id="centerPlayOverlay" class="center-play-btn" aria-label="Reproduzir percurso">
+    <i data-lucide="play"></i>
+  </button>
+
+  <!-- Consola de Telemetria Inferior -->
+  <section class="telemetry-dock">
+    <!-- Zona 1: Velocímetro Digital e Ângulo de Inclinação -->
+    <div class="dock-gauge-zone">
+      <div class="time-readout">
+        <i data-lucide="clock"></i>
+        <span id="elapsedTime">00:00:00</span>
+        <span class="time-total" id="totalTime">/ 00:48:15</span>
+      </div>
+
+      <div class="gauges-row">
+        <div class="speed-ring">
+          <svg viewBox="0 0 120 120">
+            <circle class="ring-bg" cx="60" cy="60" r="52" />
+            <circle class="ring-progress" id="speedRingProgress" cx="60" cy="60" r="52" />
+          </svg>
+          <div class="speed-value">
+            <span id="currentSpeed">0</span>
+            <small>km/h</small>
+          </div>
+        </div>
+
+        <div class="lean-indicator">
+          <div class="lean-header">
+            <i data-lucide="compass"></i>
+            <span>INCLINAÇÃO</span>
+          </div>
+          <div class="lean-value" id="leanAngle">0°</div>
+          <div class="lean-bar-wrap">
+            <div class="lean-bar-center"></div>
+            <div class="lean-bar-fill" id="leanBar"></div>
+          </div>
+          <div class="lean-max" id="maxLeanLabel">Máx: 38° E / 41° D</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Zona 2: Gráficos de Elevação e Velocidade Sincronizados -->
+    <div class="dock-charts-zone">
+      <div class="charts-header">
+        <div class="chart-legend">
+          <span class="legend-item amber"><i class="dot"></i> Altitude (<strong id="currentAlt">142 m</strong>)</span>
+          <span class="legend-item cyan"><i class="dot"></i> Perfil de Velocidade</span>
+        </div>
+        <span class="coords-readout" id="coordsReadout">38.7804° N, 9.4989° W</span>
+      </div>
+
+      <div class="canvas-wrapper" id="timelineWrapper">
+        <canvas id="telemetryCanvas"></canvas>
+        <div class="scrubber-line" id="scrubberLine"></div>
+      </div>
+
+      <!-- Controlos de Reprodução -->
+      <div class="playback-controls">
+        <div class="controls-left">
+          <button id="playPauseBtn" class="control-btn primary">
+            <i data-lucide="play" id="playPauseIcon"></i>
+            <span id="playPauseText">Reproduzir</span>
+          </button>
+          <button id="highlightBtn" class="control-btn" title="Saltar para o próximo momento-chave">
+            <i data-lucide="sparkles"></i>
+            <span>Highlights</span>
+          </button>
+          <button id="followCamBtn" class="control-btn active" title="Câmara a seguir a mota">
+            <i data-lucide="navigation"></i>
+            <span>Seguir</span>
+          </button>
+        </div>
+
+        <div class="speed-selector">
+          <button class="spd-btn active" data-speed="1">1x</button>
+          <button class="spd-btn" data-speed="5">5x</button>
+          <button class="spd-btn" data-speed="10">10x</button>
+          <button class="spd-btn" data-speed="20">20x</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="app.js"></script>
+</body>
 </html>
