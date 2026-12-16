@@ -10,7 +10,6 @@ import {
   Cloud,
   CloudUpload,
   Trash2,
-  Gauge,
   Compass,
   Mountain,
   Clock,
@@ -171,7 +170,6 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved) as ReplaySession[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Garantir retrocompatibilidade com sessões antigas guardadas
           return parsed.map((s) => {
             const pts = (Array.isArray(s.points) ? s.points : []).map((p, idx) => ({
               ...p,
@@ -276,7 +274,6 @@ export default function App() {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const motoMarkerRef = useRef<maplibregl.Marker | null>(null);
   const motoOuterElRef = useRef<HTMLDivElement | null>(null);
-  const motoArrowRef = useRef<HTMLDivElement | null>(null);
   const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const peakMarkersRef = useRef<maplibregl.Marker[]>([]);
   const smoothedBearingRef = useRef<number | null>(null);
@@ -353,7 +350,7 @@ export default function App() {
     return Math.max(0, Math.round((currentPoint.timeMs - activeSession.points[0].timeMs) / 1000));
   }, [activeSession, currentPoint]);
 
-  // Ponto sincronizado da mota Fantasma (pelo tempo decorrido desde a partida)
+  // Ponto sincronizado da mota Fantasma
   const ghostPoint: ReplayPoint | null = useMemo(() => {
     if (!ghostSession || ghostSession.points.length === 0) return null;
     const gStart = ghostSession.points[0].timeMs;
@@ -388,7 +385,6 @@ export default function App() {
 
       const curPt = pts[cursor];
 
-      // Velocidade dinâmica no Modo Highlights: abranda em curvas >22° ou perto da vel. máxima, acelera nas retas
       let effectiveRate = playbackRate;
       if (highlightsMode && curPt) {
         const isHighLean = Math.abs(curPt.leanDeg) >= 22;
@@ -438,7 +434,7 @@ export default function App() {
     }
   }, [currentIndex, activeSession, activeWaypointCard]);
 
-  // Construção do estilo de mapa base (com Edifícios 3D via OpenFreeMap)
+  // Construção do estilo de mapa base
   const getMapStyleObject = useCallback(
     (mode: MapStyleMode, show3DBuildings: boolean): any => {
       const building3DLayer: any = {
@@ -629,7 +625,7 @@ export default function App() {
     []
   );
 
-  // Desenhar camadas do percurso, rasto dinâmico, sessão fantasma e marcadores no mapa
+  // Desenhar camadas do percurso
   const sincronizarCamadasPercurso = useCallback(
     (map: maplibregl.Map) => {
       if (!activeSession || activeSession.points.length < 2) return;
@@ -639,7 +635,6 @@ export default function App() {
         ? buildColoredGeoJSON(activeSession.points, colorMode, currentIndex)
         : fullGeojson;
 
-      // 1. Traçado futuro / base tracejada
       if (!map.getSource('replay-route-base')) {
         map.addSource('replay-route-base', {
           type: 'geojson',
@@ -662,7 +657,6 @@ export default function App() {
         map.setPaintProperty('replay-route-future', 'line-opacity', trailingGlow ? 0.5 : 0);
       }
 
-      // 2. Traçado ativo colorido (Rasto Dinâmico com brilho)
       if (!map.getSource('replay-route')) {
         map.addSource('replay-route', {
           type: 'geojson',
@@ -693,7 +687,6 @@ export default function App() {
         (map.getSource('replay-route') as maplibregl.GeoJSONSource).setData(progressGeojson as any);
       }
 
-      // 3. Traçado da Sessão Fantasma (Ghost Mode)
       const ghostGeo =
         ghostSession && ghostPoint
           ? buildGhostLineGeoJSON(ghostSession.points, ghostPoint.index)
@@ -723,7 +716,7 @@ export default function App() {
     [activeSession, colorMode, trailingGlow, currentIndex, ghostSession, ghostPoint]
   );
 
-  // Atualizar marcadores fixos da sessão (Picos, Top Curvas e Waypoints)
+  // Atualizar marcadores fixos da sessão
   const sincronizarMarcadoresSessao = useCallback(
     (map: maplibregl.Map) => {
       peakMarkersRef.current.forEach((m) => m.remove());
@@ -732,7 +725,6 @@ export default function App() {
 
       const pts = activeSession.points;
 
-      // Velocidade Máxima
       const maxSpeedPt = pts[activeSession.maxSpeedIndex];
       if (maxSpeedPt && activeSession.maxSpeedKmh > 0) {
         const el = document.createElement('button');
@@ -752,7 +744,6 @@ export default function App() {
         );
       }
 
-      // Top Curvas (1 a 5)
       activeSession.topCorners.forEach((corner) => {
         const el = document.createElement('button');
         el.type = 'button';
@@ -771,7 +762,6 @@ export default function App() {
         );
       });
 
-      // Waypoints do GPX
       activeSession.waypoints.forEach((wpt) => {
         const el = document.createElement('button');
         el.type = 'button';
@@ -857,7 +847,6 @@ export default function App() {
     };
   }, []);
 
-  // Mudar estilo de mapa base
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -867,21 +856,18 @@ export default function App() {
     });
   }, [mapStyleMode, getMapStyleObject]);
 
-  // Alternar visibilidade dos Edifícios 3D instantaneamente
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.getLayer('buildings-3d')) return;
     map.setLayoutProperty('buildings-3d', 'visibility', buildings3D ? 'visible' : 'none');
   }, [buildings3D]);
 
-  // Atualizar traçado quando muda o cursor (rasto dinâmico), cor ou ghost
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
     sincronizarCamadasPercurso(map);
   }, [sincronizarCamadasPercurso]);
 
-  // Enquadrar percurso e atualizar marcadores fixos quando muda a sessão
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !activeSession || activeSession.points.length < 2) return;
@@ -895,7 +881,6 @@ export default function App() {
     map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
   }, [activeSession, sincronizarMarcadoresSessao]);
 
-  // Alternar modo Câmara 3D Perseguição vs Vista Aérea 2D
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -919,7 +904,6 @@ export default function App() {
     }
   }, [camera3D]);
 
-  // Mover marcador da mota (com aura de travagem/aceleração), marcador Fantasma e Câmara 3D Estabilizada
   useEffect(() => {
     const map = mapRef.current;
     const marker = motoMarkerRef.current;
@@ -927,7 +911,6 @@ export default function App() {
 
     marker.setLngLat([currentPoint.lng, currentPoint.lat]);
 
-    // Calcular rumo amortecido da câmara 3D (interpolação angular pelo caminho mais curto + zona morta de 2.5°)
     let activeCamBearing = currentPoint.headingDeg;
     if (camera3D) {
       if (smoothedBearingRef.current === null) {
@@ -947,7 +930,6 @@ export default function App() {
     const aura = document.getElementById('moto-aura');
 
     if (hudContainer && bikeGroup && aura) {
-      // Em 3D estabilizado, o HUD absorve a diferença residual entre o rumo instantâneo e a câmara
       const bearingRot = camera3D
         ? ((currentPoint.headingDeg - activeCamBearing + 540) % 360) - 180
         : currentPoint.headingDeg;
@@ -969,7 +951,6 @@ export default function App() {
       }
     }
 
-    // Marcador da Mota Fantasma
     if (ghostPoint) {
       if (!ghostMarkerRef.current) {
         const gEl = document.createElement('div');
@@ -989,7 +970,6 @@ export default function App() {
 
     if (followCamera) {
       if (isPlaying) {
-        // Atualização direta sem conflitos de fila de animação durante o replay
         map.jumpTo({
           center: [currentPoint.lng, currentPoint.lat],
           ...(camera3D ? { bearing: activeCamBearing, pitch: 55 } : {}),
@@ -1004,7 +984,6 @@ export default function App() {
     }
   }, [currentPoint, ghostPoint, followCamera, camera3D, isPlaying]);
 
-  // Limpar ruído GPS da sessão ativa (Kalman/Média Móvel + remoção de drift parado e picos)
   const handleLimparRuidoGPS = () => {
     if (!activeSession) return;
     setIsPlaying(false);
@@ -1017,7 +996,6 @@ export default function App() {
     });
   };
 
-  // Exportar ficheiro .GPX limpo para o dispositivo
   const handleExportarGPXLimpo = () => {
     if (!activeSession) return;
     const xml = gerarXmlGpxDeSessao(activeSession);
@@ -1035,7 +1013,6 @@ export default function App() {
     });
   };
 
-  // Gravar clipe de vídeo do ecrã / reprodução (WebM / MP4)
   const handleToggleGravacaoClipe = async () => {
     if (isRecordingClip) {
       mediaRecorderRef.current?.stop();
@@ -1096,7 +1073,6 @@ export default function App() {
       recorder.start();
       setIsRecordingClip(true);
 
-      // Iniciar reprodução automaticamente se estiver em pausa
       if (!isPlaying && activeSession) {
         if (currentIndex >= activeSession.points.length - 1) {
           setCurrentIndex(0);
@@ -1117,7 +1093,6 @@ export default function App() {
     }
   };
 
-  // Atalhos de Teclado estilo NVR (Espaço, Setas, 1-5, 3, H)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -1166,7 +1141,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeSession, currentIndex]);
 
-  // Importação de ficheiros GPX locais
   const processarFicheirosLocais = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     let importados = 0;
@@ -1200,7 +1174,6 @@ export default function App() {
     }
   };
 
-  // Ações Google Drive
   const handleConectarDrive = async () => {
     setDriveBusy(true);
     setStatusBanner(null);
@@ -1297,7 +1270,7 @@ export default function App() {
 
   return (
     <div
-      className="fixed inset-0 bg-slate-950 text-slate-50 flex flex-col overflow-hidden select-none"
+      className="fixed inset-0 bg-[#0b0d10] text-slate-50 flex flex-col overflow-hidden select-none"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingFile(true);
@@ -1311,7 +1284,7 @@ export default function App() {
     >
       {/* Overlay de Drag & Drop */}
       {isDraggingFile && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 border-4 border-dashed border-amber-400 flex flex-col items-center justify-center gap-3 pointer-events-none">
+        <div className="fixed inset-0 z-50 bg-[#0b0d10]/90 border-4 border-dashed border-amber-400 flex flex-col items-center justify-center gap-3 pointer-events-none">
           <Upload className="w-14 h-14 text-amber-400 animate-bounce" />
           <div className="text-xl font-black text-white">
             Larga aqui os ficheiros .GPX da MotoAtlas Solo
@@ -1320,7 +1293,7 @@ export default function App() {
       )}
 
       {/* Barra Superior */}
-      <header className="bg-slate-900 border-b border-slate-800 px-2.5 sm:px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 z-30 shrink-0">
+      <header className="cockpit-panel border-b border-white/10 px-2.5 sm:px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 z-30 shrink-0">
         <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 min-w-0">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
@@ -1329,7 +1302,7 @@ export default function App() {
               className={`px-2.5 py-2 sm:p-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 shrink-0 transition-colors ${
                 sidebarOpen
                   ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
-                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-300'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-amber-300'
               }`}
               title="Mostrar/ocultar arquivo de gravações"
             >
@@ -1340,17 +1313,17 @@ export default function App() {
             <img
               src="./logo.png"
               alt="MotoAtlas"
-              className="w-8 h-8 rounded-lg object-cover border border-slate-700 shrink-0"
+              className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0"
             />
 
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-400 truncate">
                   <span className="sm:hidden">MotoAtlas Replay</span>
-                  <span className="hidden sm:inline">MotoAtlas Replay • Studio</span>
+                  <span className="hidden sm:inline">MotoAtlas Replay • Cockpit</span>
                 </span>
-                <span className="px-1.5 sm:px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300 shrink-0">
-                  v3.4
+                <span className="px-1.5 sm:px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-mono text-amber-300 shrink-0">
+                  v3.4.1
                 </span>
               </div>
               <div className="text-xs sm:text-sm font-extrabold text-white truncate">
@@ -1359,7 +1332,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Atalho rápido Abrir GPX no canto direito da 1.ª linha em telemóvel */}
           <div className="flex sm:hidden items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -1373,14 +1345,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Botões de Ação (faixa deslizável horizontal no telemóvel; linha normal no PC) */}
+        {/* Botões de Ação */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0 shrink-0">
           {activeSession && (
             <>
               <button
                 type="button"
                 onClick={() => setStatsModalOpen(true)}
-                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
+                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-emerald-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
                 title="Análise de condução: tempo em movimento, distribuição de ângulos e paragens"
               >
                 <BarChart3 className="w-4 h-4 shrink-0" />
@@ -1393,7 +1365,7 @@ export default function App() {
                 className={`px-2.5 py-1.5 sm:py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0 ${
                   activeSession.isCleaned
                     ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
-                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-sky-300'
                 }`}
                 title="Suavizar ruído GPS do iPhone e eliminar picos irreais"
               >
@@ -1406,7 +1378,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExportarGPXLimpo}
-                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
+                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
                 title="Descarregar ficheiro .GPX limpo"
               >
                 <Download className="w-4 h-4 shrink-0" />
@@ -1419,7 +1391,7 @@ export default function App() {
                 className={`px-2.5 py-1.5 sm:py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0 ${
                   isRecordingClip
                     ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
-                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-rose-300'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-rose-300'
                 }`}
                 title="Gravar clipe de vídeo do Replay (WebM)"
               >
@@ -1439,7 +1411,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
-                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
+                className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-amber-300 font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
                 title="Gerar cartão de resumo PNG para partilhar"
               >
                 <Share2 className="w-4 h-4 shrink-0" />
@@ -1451,7 +1423,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShortcutsHelpOpen((v) => !v)}
-            className="hidden sm:flex p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-white shrink-0"
+            className="hidden sm:flex p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 hover:text-white shrink-0"
             title="Atalhos de teclado NVR"
           >
             <Keyboard className="w-4 h-4" />
@@ -1484,7 +1456,7 @@ export default function App() {
             className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0 ${
               driveToken
                 ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200'
-                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
+                : 'bg-white/5 hover:bg-white/10 border-white/10 text-sky-300'
             }`}
           >
             <Cloud className="w-4 h-4 shrink-0" />
@@ -1522,26 +1494,25 @@ export default function App() {
 
       {/* Área Central */}
       <div className="flex-1 flex min-h-0 relative">
-        {/* Backdrop escuro em mobile quando a gaveta de logs está aberta */}
         {sidebarOpen && (
           <div
             onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] z-20 md:hidden"
+            className="fixed inset-0 bg-black/60 backdrop-blur-[1px] z-20 md:hidden"
           />
         )}
 
-        {/* Painel Esquerdo: Gaveta sobreposta em Mobile (<md) | Painel fixo em Desktop (md+) */}
+        {/* Painel Esquerdo: Arquivo de Logs */}
         {sidebarOpen && (
-          <aside className="absolute md:static inset-y-0 left-0 w-[86vw] max-w-xs md:w-80 bg-slate-900/98 md:bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 z-30 md:z-20 shadow-2xl md:shadow-none">
-            <div className="p-2.5 border-b border-slate-800 space-y-2">
+          <aside className="absolute md:static inset-y-0 left-0 w-[86vw] max-w-xs md:w-80 cockpit-panel border-r border-white/10 flex flex-col shrink-0 z-30 md:z-20 shadow-2xl md:shadow-none">
+            <div className="p-2.5 border-b border-white/10 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
                   Arquivo de Logs ({sessions.length})
                 </span>
                 <button
                   type="button"
                   onClick={() => setSidebarOpen(false)}
-                  className="md:hidden px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-black"
+                  className="md:hidden px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-zinc-300 text-[10px] font-black"
                 >
                   Fechar ✕
                 </button>
@@ -1559,13 +1530,13 @@ export default function App() {
               </div>
 
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Filtrar percursos..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#080a0f] border border-white/10 rounded-xl pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
                 />
               </div>
             </div>
@@ -1581,12 +1552,12 @@ export default function App() {
                       setActiveSessionId(item.id);
                       if (window.innerWidth < 768) setSidebarOpen(false);
                     }}
-                    className={`p-2.5 rounded-xl border cursor-pointer transition-all ${
+                    className={`p-2.5 rounded-xl cursor-pointer transition-all ${
                       selected
-                        ? 'bg-slate-800 border-amber-400 shadow-md'
+                        ? 'cockpit-card-active'
                         : isGhost
-                        ? 'bg-purple-950/40 border-purple-500'
-                        : 'bg-slate-950/80 border-slate-800/90 hover:border-slate-700'
+                        ? 'bg-purple-950/40 border border-purple-500'
+                        : 'cockpit-card hover:border-white/20'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1598,7 +1569,7 @@ export default function App() {
                                 ? 'bg-emerald-500/20 text-emerald-300'
                                 : item.source === 'demo'
                                 ? 'bg-purple-500/20 text-purple-300'
-                                : 'bg-sky-500/20 text-sky-300'
+                                : 'bg-amber-500/20 text-amber-300'
                             }`}
                           >
                             {item.source === 'drive'
@@ -1607,7 +1578,7 @@ export default function App() {
                               ? 'Demo'
                               : 'GPX'}
                           </span>
-                          <span className="text-[10px] font-bold text-slate-400">
+                          <span className="text-[10px] font-bold text-zinc-400">
                             {formatarDataCurta(item.startTimeISO)}
                           </span>
                         </div>
@@ -1617,7 +1588,6 @@ export default function App() {
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        {/* Botão Comparar como Fantasma (Ghost Mode) */}
                         {!selected && (
                           <button
                             type="button"
@@ -1628,7 +1598,7 @@ export default function App() {
                             className={`p-1 rounded-lg border text-[10px] font-bold ${
                               isGhost
                                 ? 'bg-purple-500 text-slate-950 border-purple-300'
-                                : 'bg-slate-900 text-purple-300 border-slate-700 hover:border-purple-400'
+                                : 'bg-black/40 text-purple-300 border-white/10 hover:border-purple-400'
                             }`}
                             title="Comparar como Mota Fantasma em simultâneo"
                           >
@@ -1644,7 +1614,7 @@ export default function App() {
                               if (ghostSessionId === item.id) setGhostSessionId(null);
                               setSessions((prev) => prev.filter((s) => s.id !== item.id));
                             }}
-                            className="p-1 text-slate-500 hover:text-rose-400"
+                            className="p-1 text-zinc-500 hover:text-rose-400"
                             title="Remover do arquivo local"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1653,14 +1623,14 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1 mt-2 pt-1.5 border-t border-slate-800/80 text-[10px] font-bold">
-                      <div className="text-slate-300">
+                    <div className="grid grid-cols-3 gap-1 mt-2 pt-1.5 border-t border-white/5 text-[10px] font-bold tabular-nums">
+                      <div className="text-zinc-300">
                         📏 <span className="text-white">{item.distanceKm} km</span>
                       </div>
                       <div className="text-sky-300">
                         ⚡ <span className="text-white">{item.maxSpeedKmh}</span> km/h
                       </div>
-                      <div className="text-amber-300 text-right">
+                      <div className="text-amber-400 text-right">
                         🏍️ {item.maxLeanLeftDeg}°/{item.maxLeanRightDeg}°
                       </div>
                     </div>
@@ -1670,7 +1640,7 @@ export default function App() {
 
               {/* Secção Top 5 Curvas da Volta Ativa */}
               {activeSession && activeSession.topCorners.length > 0 && (
-                <div className="pt-2 mt-2 border-t border-slate-800 space-y-1.5">
+                <div className="pt-2 mt-2 border-t border-white/10 space-y-1.5">
                   <div className="text-[10px] font-black uppercase tracking-wider text-amber-400 px-1">
                     Top Curvas Técnicas ({activeSession.topCorners.length})
                   </div>
@@ -1683,12 +1653,12 @@ export default function App() {
                         setCurrentIndex(c.pointIndex);
                         if (window.innerWidth < 768) setSidebarOpen(false);
                       }}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-[11px] transition-colors"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl cockpit-card hover:border-amber-500/40 text-[11px] transition-colors"
                     >
                       <span className="font-extrabold text-amber-300">
                         #{c.rank} • {c.leanDeg}° {c.side}
                       </span>
-                      <span className="text-slate-400 font-mono text-[10px]">
+                      <span className="text-zinc-400 font-mono text-[10px]">
                         {c.speedKmh} km/h • km {c.distFromStartKm}
                       </span>
                     </button>
@@ -1698,7 +1668,7 @@ export default function App() {
 
               {/* Secção Paragens Detetadas Automaticamente */}
               {activeSession && activeSession.stops && activeSession.stops.length > 0 && (
-                <div className="pt-2 mt-2 border-t border-slate-800 space-y-1.5">
+                <div className="pt-2 mt-2 border-t border-white/10 space-y-1.5">
                   <div className="text-[10px] font-black uppercase tracking-wider text-rose-400 px-1 flex items-center gap-1">
                     <Coffee className="w-3 h-3" />
                     <span>Paragens Detetadas ({activeSession.stops.length})</span>
@@ -1715,13 +1685,13 @@ export default function App() {
                           setCurrentIndex(st.endPointIndex);
                           if (window.innerWidth < 768) setSidebarOpen(false);
                         }}
-                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-800 text-[11px] transition-colors"
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl cockpit-card hover:border-rose-500/40 text-[11px] transition-colors"
                         title="Saltar diretamente para a retomada após esta paragem"
                       >
                         <span className="font-extrabold text-rose-300">
                           Paragem #{st.index} • {mins} min
                         </span>
-                        <span className="text-slate-400 font-mono text-[10px]">
+                        <span className="text-zinc-400 font-mono text-[10px]">
                           km {st.distFromStartKm} → Saltar
                         </span>
                       </button>
@@ -1734,20 +1704,19 @@ export default function App() {
         )}
 
         {/* Viewport Principal: Mapa + Controlos */}
-        <main className="flex-1 relative min-w-0 bg-slate-950">
+        <main className="flex-1 relative min-w-0 bg-[#0b0d10]">
           <div ref={mapContainerRef} className="w-full h-full" />
 
-          {/* Controlos flutuantes no canto superior esquerdo (scroll horizontal limpo no telemóvel) */}
+          {/* Controlos flutuantes no canto superior esquerdo */}
           <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 right-2.5 sm:right-3 z-10 flex items-center sm:flex-wrap gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto sm:pointer-events-none pb-1 sm:pb-0">
-            {/* Cor do Traçado */}
-            <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
+            <div className="cockpit-panel border border-white/10 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
               <button
                 type="button"
                 onClick={() => setColorMode('lean')}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center gap-1 ${
                   colorMode === 'lean'
                     ? 'bg-amber-400 text-slate-950'
-                    : 'text-slate-300 hover:bg-slate-800'
+                    : 'text-zinc-300 hover:bg-white/10'
                 }`}
               >
                 <Flame className="w-3.5 h-3.5" />
@@ -1759,7 +1728,7 @@ export default function App() {
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center gap-1 ${
                   colorMode === 'speed'
                     ? 'bg-sky-400 text-slate-950'
-                    : 'text-slate-300 hover:bg-slate-800'
+                    : 'text-zinc-300 hover:bg-white/10'
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
@@ -1767,9 +1736,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* Estilo do Mapa Base */}
-            <div className="bg-slate-900/95 border border-slate-700 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
-              <Layers className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
+            <div className="cockpit-panel border border-white/10 rounded-xl p-1 flex items-center gap-1 shadow-lg pointer-events-auto">
+              <Layers className="w-3.5 h-3.5 text-zinc-400 ml-1.5" />
               {(
                 [
                   { id: 'dark', label: 'Noite' },
@@ -1783,8 +1751,8 @@ export default function App() {
                   onClick={() => setMapStyleMode(st.id)}
                   className={`px-2 py-1 rounded-lg text-[11px] font-extrabold ${
                     mapStyleMode === st.id
-                      ? 'bg-slate-700 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-white/15 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   {st.label}
@@ -1792,14 +1760,13 @@ export default function App() {
               ))}
             </div>
 
-            {/* Câmara Perseguição 3D */}
             <button
               type="button"
               onClick={() => setCamera3D((v) => !v)}
               className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 pointer-events-auto ${
                 camera3D
                   ? 'bg-amber-400 border-amber-200 text-slate-950'
-                  : 'bg-slate-900/95 border-slate-700 text-slate-300 hover:text-white'
+                  : 'cockpit-panel border-white/10 text-zinc-300 hover:text-white'
               }`}
               title="Alternar entre Vista Aérea 2D e Perseguição 3D"
             >
@@ -1807,14 +1774,13 @@ export default function App() {
               <span>{camera3D ? 'Câmara 3D' : 'Vista 2D'}</span>
             </button>
 
-            {/* Edifícios 3D Volumétricos */}
             <button
               type="button"
               onClick={() => setBuildings3D((b) => !b)}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 pointer-events-auto ${
                 buildings3D
                   ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200'
-                  : 'bg-slate-900/95 border-slate-700 text-slate-400 hover:text-slate-200'
+                  : 'cockpit-panel border-white/10 text-zinc-400 hover:text-zinc-200'
               }`}
               title="Ativar ou desativar edifícios volumétricos 3D no mapa"
             >
@@ -1822,28 +1788,26 @@ export default function App() {
               <span>Edifícios 3D</span>
             </button>
 
-            {/* Seguir Mota */}
             <button
               type="button"
               onClick={() => setFollowCamera((f) => !f)}
               className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg flex items-center gap-1.5 pointer-events-auto ${
                 followCamera
                   ? 'bg-emerald-500 border-emerald-300 text-slate-950'
-                  : 'bg-slate-900/95 border-slate-700 text-slate-300'
+                  : 'cockpit-panel border-white/10 text-zinc-300'
               }`}
             >
               <Navigation className="w-3.5 h-3.5" />
               <span>{followCamera ? 'Seguir Mota' : 'Livre'}</span>
             </button>
 
-            {/* Rasto Dinâmico */}
             <button
               type="button"
               onClick={() => setTrailingGlow((t) => !t)}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border shadow-lg pointer-events-auto ${
                 trailingGlow
                   ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                  : 'bg-slate-900/95 border-slate-700 text-slate-400'
+                  : 'cockpit-panel border-white/10 text-zinc-400'
               }`}
               title="Desenhar o percurso progressivamente à medida que a mota avança"
             >
@@ -1851,9 +1815,9 @@ export default function App() {
             </button>
           </div>
 
-          {/* Cartão Pop-up de Waypoint quando a mota passa por um ponto */}
+          {/* Cartão Pop-up de Waypoint */}
           {activeWaypointCard && (
-            <div className="absolute top-16 right-3 z-20 max-w-xs bg-slate-900/95 border-2 border-purple-500 rounded-2xl p-3 shadow-2xl space-y-1">
+            <div className="absolute top-16 right-3 z-20 max-w-xs cockpit-panel border-2 border-purple-500 rounded-2xl p-3 shadow-2xl space-y-1">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-purple-300 font-black text-xs">
                   <MapPin className="w-4 h-4 shrink-0" />
@@ -1862,13 +1826,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveWaypointCard(null)}
-                  className="text-slate-400 hover:text-white text-xs font-black"
+                  className="text-zinc-400 hover:text-white text-xs font-black"
                 >
                   ✕
                 </button>
               </div>
               {activeWaypointCard.desc && (
-                <p className="text-[11px] text-slate-300 leading-snug">{activeWaypointCard.desc}</p>
+                <p className="text-[11px] text-zinc-300 leading-snug">{activeWaypointCard.desc}</p>
               )}
               <div className="text-[10px] font-mono text-purple-300/80">
                 km {Number(activeWaypointCard.distFromStartKm ?? 0).toFixed(1)}
@@ -1894,21 +1858,21 @@ export default function App() {
             </div>
           )}
 
-          {/* Botão compacto para abrir/fechar legenda no telemóvel */}
+          {/* Botão compacto legenda mobile */}
           <button
             type="button"
             onClick={() => setMobileLegendOpen((v) => !v)}
-            className="sm:hidden absolute bottom-2.5 left-2.5 z-10 bg-slate-900/95 border border-slate-700 rounded-xl px-2.5 py-1.5 text-[10px] font-extrabold text-slate-200 flex items-center gap-1.5 shadow-lg"
+            className="sm:hidden absolute bottom-2.5 left-2.5 z-10 cockpit-panel border border-white/10 rounded-xl px-2.5 py-1.5 text-[10px] font-extrabold text-zinc-200 flex items-center gap-1.5 shadow-lg"
           >
             <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
             <span>{mobileLegendOpen ? 'Ocultar Legenda' : 'Legenda'}</span>
           </button>
 
-          {/* Legenda compacta da escala de cores + aura travagem/aceleração */}
+          {/* Legenda compacta */}
           <div
             className={`${
               mobileLegendOpen ? 'flex bottom-11 left-2.5 right-2.5' : 'hidden'
-            } sm:flex absolute sm:bottom-3 sm:left-3 sm:right-auto z-10 bg-slate-900/95 sm:bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-300 flex-wrap items-center gap-2 sm:gap-2.5 shadow-lg`}
+            } sm:flex absolute sm:bottom-3 sm:left-3 sm:right-auto z-10 cockpit-panel border border-white/10 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-zinc-300 flex-wrap items-center gap-2 sm:gap-2.5 shadow-lg`}
           >
             {colorMode === 'lean' ? (
               <>
@@ -1941,8 +1905,8 @@ export default function App() {
                 </span>
               </>
             )}
-            <span className="text-slate-600">|</span>
-            <span className="text-slate-400">
+            <span className="text-zinc-600">|</span>
+            <span className="text-zinc-400">
               Aura: <span className="text-emerald-400">Acel.</span> /{' '}
               <span className="text-rose-400">Travagem</span>
             </span>
@@ -1950,44 +1914,137 @@ export default function App() {
         </main>
       </div>
 
-      {/* Consola Inferior: Gráfico de Perfil Interativo + Controlos + Mostradores */}
+      {/* Consola Inferior: Cockpit TFT Modular */}
       {activeSession && currentPoint && (
-        <section className="bg-slate-900 border-t border-slate-800 p-2 sm:p-3 space-y-2 sm:space-y-2.5 z-30 shrink-0">
-          {/* Linha 1: Cabeçalho temporal + Gráfico Interativo de Velocidade e Altitude */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
-              <span className="flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-amber-400" />
-                <strong>{formatarHoraCurta(currentPoint.timestampISO)}</strong>
-                <span className="text-slate-500">
-                  ({formatarDuracaoSegundos(elapsedSec)} /{' '}
-                  {formatarDuracaoSegundos(activeSession.durationSec)})
+        <section className="cockpit-panel border-t border-white/10 p-2 sm:p-2.5 z-30 shrink-0">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
+            {/* Coluna Esquerda: Relógio + Velocímetro Circular + Incline */}
+            <div className="lg:w-80 shrink-0 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 px-0.5">
+                <span className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  <strong className="text-amber-400">
+                    {formatarHoraCurta(currentPoint.timestampISO)}
+                  </strong>
+                  <span className="text-zinc-500">
+                    ({formatarDuracaoSegundos(elapsedSec)} /{' '}
+                    {formatarDuracaoSegundos(activeSession.durationSec)})
+                  </span>
                 </span>
-              </span>
+                <span className="text-[10px] font-bold text-zinc-300">
+                  {Number(currentPoint.distFromStartKm ?? 0).toFixed(1)}/{Number(activeSession.distanceKm ?? 0)} km
+                </span>
+              </div>
 
-              {/* Badges Dinâmicos de Clima & Tráfego Registados no GPX */}
-              {(typeof currentPoint.tempC === 'number' ||
-                currentPoint.weatherText ||
-                currentPoint.trafficLevel) && (
-                <div className="flex flex-wrap items-center gap-1.5 font-sans">
+              <LeanHorizonGauge
+                leanDeg={currentPoint.leanDeg}
+                maxLeftDeg={activeSession.maxLeanLeftDeg}
+                maxRightDeg={activeSession.maxLeanRightDeg}
+                gLongitudinal={currentPoint.gLongitudinal}
+                gLateral={currentPoint.gLateral}
+                speedKmh={currentPoint.speedKmh}
+                maxSpeedKmh={activeSession.maxSpeedKmh}
+              />
+            </div>
+
+            {/* Coluna Direita: Gráficos Separados + Badges Clima/Tráfego + Barra de Controlos */}
+            <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+              <TelemetryTimeline
+                points={activeSession.points}
+                currentIndex={currentIndex}
+                waypoints={activeSession.waypoints}
+                topCorners={activeSession.topCorners}
+                stops={activeSession.stops}
+                onSeek={(idx) => {
+                  setIsPlaying(false);
+                  setSubStepProgress(0);
+                  setCurrentIndex(idx);
+                }}
+              />
+
+              {/* Barra Inferior: Controlos de Reprodução + Telemetria Secundária */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#080a0f]/90 border border-white/10 px-2.5 py-1.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setCurrentIndex(0);
+                    }}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
+                    title="Início do percurso"
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentIndex >= activeSession.points.length - 1) {
+                        setCurrentIndex(0);
+                      }
+                      setIsPlaying((p) => !p);
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95"
+                  >
+                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span>{isPlaying ? 'Pausa' : 'Reproduzir'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setCurrentIndex(activeSession.points.length - 1);
+                    }}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
+                    title="Fim do percurso"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHighlightsMode((h) => !h);
+                      if (!isPlaying) {
+                        if (currentIndex >= activeSession.points.length - 1) setCurrentIndex(0);
+                        setIsPlaying(true);
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-black flex items-center gap-1 transition-all ${
+                      highlightsMode
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-white/5 border-white/10 text-zinc-300 hover:border-amber-500/40'
+                    }`}
+                    title="Acelera nas retas e abranda automaticamente nas curvas"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Highlights</span>
+                  </button>
+                </div>
+
+                {/* Indicadores Compactos */}
+                <div className="hidden sm:flex items-center gap-2 text-[10px] font-bold text-zinc-300">
+                  <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 border border-white/5">
+                    <Compass className="w-3 h-3 text-amber-400" />
+                    {currentPoint.headingDeg}°
+                  </span>
+                  {activeSession.elevGainM > 0 && (
+                    <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 border border-white/5 text-emerald-400">
+                      <Mountain className="w-3 h-3" />+{activeSession.elevGainM}m
+                    </span>
+                  )}
+
                   {(typeof currentPoint.tempC === 'number' || currentPoint.weatherText) && (
-                    <span
-                      className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold flex items-center gap-1"
-                      title={`Meteorologia registada${
-                        typeof currentPoint.humidityPct === 'number'
-                          ? ` • Humidade: ${currentPoint.humidityPct}%`
-                          : ''
-                      }`}
-                    >
-                      <CloudSun className="w-3 h-3 text-sky-300 shrink-0" />
-                      <span>
-                        {typeof currentPoint.tempC === 'number' ? `${currentPoint.tempC.toFixed(1)}°C` : ''}
-                        {currentPoint.weatherText ? ` • ${currentPoint.weatherText}` : ''}
-                      </span>
+                    <span className="px-2 py-1 rounded-lg bg-sky-500/10 border border-sky-400/30 text-sky-200 flex items-center gap-1">
+                      <CloudSun className="w-3 h-3 text-sky-300" />
+                      {typeof currentPoint.tempC === 'number' ? `${currentPoint.tempC.toFixed(1)}°C` : ''}
+                      {currentPoint.weatherText ? ` • ${currentPoint.weatherText}` : ''}
                       {typeof currentPoint.windKmh === 'number' && (
-                        <span className="inline-flex items-center gap-0.5 text-sky-300/90 ml-1">
+                        <span className="inline-flex items-center gap-0.5 ml-1 text-sky-300/90">
                           <Wind className="w-2.5 h-2.5" />
-                          {currentPoint.windKmh} km/h
+                          {currentPoint.windKmh}
                         </span>
                       )}
                     </span>
@@ -1995,178 +2052,39 @@ export default function App() {
 
                   {currentPoint.trafficLevel && (
                     <span
-                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold flex items-center gap-1 capitalize ${
+                      className={`px-2 py-1 rounded-lg border flex items-center gap-1 capitalize ${
                         currentPoint.trafficLevel === 'livre'
-                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                          ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
                           : currentPoint.trafficLevel === 'moderado'
-                          ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
-                          : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                          ? 'bg-amber-500/10 border-amber-400/30 text-amber-300'
+                          : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
                       }`}
-                      title={
-                        currentPoint.trafficSource
-                          ? `Fonte: ${currentPoint.trafficSource}`
-                          : 'Estado do tráfego registado'
-                      }
                     >
-                      <Activity className="w-3 h-3 shrink-0" />
-                      <span>Tráfego {currentPoint.trafficLevel}</span>
+                      <Activity className="w-3 h-3" />
+                      <span>{currentPoint.trafficLevel}</span>
                     </span>
                   )}
                 </div>
-              )}
 
-              <span>
-                {Number(currentPoint.distFromStartKm ?? 0).toFixed(1)} km / {Number(activeSession.distanceKm ?? 0)} km
-              </span>
-            </div>
-
-            <TelemetryTimeline
-              points={activeSession.points}
-              currentIndex={currentIndex}
-              waypoints={activeSession.waypoints}
-              topCorners={activeSession.topCorners}
-              stops={activeSession.stops}
-              onSeek={(idx) => {
-                setIsPlaying(false);
-                setSubStepProgress(0);
-                setCurrentIndex(idx);
-              }}
-            />
-          </div>
-
-          {/* Linha 2: Controlos de Reprodução + Highlights + Mostradores */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
-            <div className="lg:col-span-5 flex flex-wrap items-center justify-between sm:justify-start gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPlaying(false);
-                  setCurrentIndex(0);
-                }}
-                className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
-                title="Início do percurso"
-              >
-                <SkipBack className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (currentIndex >= activeSession.points.length - 1) {
-                    setCurrentIndex(0);
-                  }
-                  setIsPlaying((p) => !p);
-                }}
-                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95"
-              >
-                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                <span>{isPlaying ? 'Pausa' : 'Reproduzir'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPlaying(false);
-                  setCurrentIndex(activeSession.points.length - 1);
-                }}
-                className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
-                title="Fim do percurso"
-              >
-                <SkipForward className="w-4 h-4" />
-              </button>
-
-              {/* Modo Highlights Automático */}
-              <button
-                type="button"
-                onClick={() => {
-                  setHighlightsMode((h) => !h);
-                  if (!isPlaying) {
-                    if (currentIndex >= activeSession.points.length - 1) setCurrentIndex(0);
-                    setIsPlaying(true);
-                  }
-                }}
-                className={`px-2.5 py-2 rounded-xl border text-[11px] font-black flex items-center gap-1 transition-all ${
-                  highlightsMode
-                    ? 'bg-purple-500 border-purple-300 text-slate-950 shadow-md'
-                    : 'bg-slate-950 border-slate-800 text-purple-300 hover:border-purple-500'
-                }`}
-                title="Acelera nas retas e abranda automaticamente nas curvas e picos de velocidade"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Highlights</span>
-              </button>
-
-              {/* Seletor de Velocidade Manual */}
-              <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 gap-0.5">
-                {[1, 2, 5, 10, 20].map((rate) => (
-                  <button
-                    key={rate}
-                    type="button"
-                    onClick={() => {
-                      setHighlightsMode(false);
-                      setPlaybackRate(rate);
-                    }}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-black ${
-                      !highlightsMode && playbackRate === rate
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {rate}x
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Mostradores Telemetria */}
-            <div className="lg:col-span-7 grid grid-cols-3 gap-1.5 sm:gap-2">
-              {/* Velocímetro */}
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2 sm:p-2.5 flex flex-col sm:flex-row items-center justify-between text-center sm:text-left">
-                <div className="w-full">
-                  <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center justify-center sm:justify-start gap-1">
-                    <Gauge className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-400 shrink-0" />
-                    <span>Velocidade</span>
-                  </div>
-                  <div className="flex items-baseline justify-center sm:justify-start gap-1 mt-1 sm:mt-0.5">
-                    <span className="text-xl sm:text-3xl font-black text-white leading-none">
-                      {currentPoint.speedKmh}
-                    </span>
-                    <span className="text-[10px] sm:text-[11px] font-bold text-slate-400">km/h</span>
-                  </div>
-                  <div className="text-[9px] sm:text-[10px] font-bold text-slate-400 mt-1 truncate">
-                    Máx: <span className="text-sky-300">{activeSession.maxSpeedKmh}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Horizonte / Inclinação + Força G */}
-              <LeanHorizonGauge
-                leanDeg={currentPoint.leanDeg}
-                maxLeftDeg={activeSession.maxLeanLeftDeg}
-                maxRightDeg={activeSession.maxLeanRightDeg}
-                gLongitudinal={currentPoint.gLongitudinal}
-                gLateral={currentPoint.gLateral}
-              />
-
-              {/* Altitude & Rumo */}
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between text-center sm:text-left">
-                <div>
-                  <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center justify-center sm:justify-start gap-1">
-                    <Mountain className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                    <span>Altitude</span>
-                  </div>
-                  <div className="text-lg sm:text-2xl font-black text-emerald-300 mt-1 sm:mt-0.5 leading-none">
-                    {currentPoint.ele !== null ? `${currentPoint.ele} m` : '-- m'}
-                  </div>
-                </div>
-                <div className="text-[9px] sm:text-[10px] font-bold text-slate-400 flex items-center justify-center sm:justify-between gap-1.5 mt-1">
-                  <span className="flex items-center gap-0.5 sm:gap-1">
-                    <Compass className="w-3 h-3 text-amber-400" />
-                    {currentPoint.headingDeg}°
-                  </span>
-                  {activeSession.elevGainM > 0 && (
-                    <span className="text-emerald-400/90">+{activeSession.elevGainM}m</span>
-                  )}
+                {/* Seletor de Velocidade (1x .. 20x) */}
+                <div className="flex items-center bg-black/60 border border-white/10 rounded-lg p-0.5 gap-0.5">
+                  {[1, 2, 5, 10, 20].map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => {
+                        setHighlightsMode(false);
+                        setPlaybackRate(rate);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[11px] font-black transition ${
+                        !highlightsMode && playbackRate === rate
+                          ? 'bg-amber-500 text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {rate}x
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -2176,38 +2094,38 @@ export default function App() {
 
       {/* Popover Atalhos de Teclado NVR */}
       {shortcutsHelpOpen && (
-        <div className="fixed top-16 right-4 z-50 bg-slate-900/95 border border-slate-700 rounded-2xl p-4 shadow-2xl w-72 space-y-2 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+        <div className="fixed top-16 right-4 z-50 cockpit-panel border border-white/15 rounded-2xl p-4 shadow-2xl w-72 space-y-2 text-xs">
+          <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <span className="font-black text-amber-400 uppercase tracking-wider text-[11px]">
               Atalhos de Teclado NVR
             </span>
             <button
               type="button"
               onClick={() => setShortcutsHelpOpen(false)}
-              className="text-slate-400 hover:text-white font-black"
+              className="text-zinc-400 hover:text-white font-black"
             >
               ✕
             </button>
           </div>
-          <div className="space-y-1.5 text-[11px] text-slate-300">
+          <div className="space-y-1.5 text-[11px] text-zinc-300">
             <div className="flex justify-between">
-              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">Espaço</span>
+              <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded text-white">Espaço</span>
               <span>Reproduzir / Pausa</span>
             </div>
             <div className="flex justify-between">
-              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">← / →</span>
+              <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded text-white">← / →</span>
               <span>Recuar / Avançar traçado</span>
             </div>
             <div className="flex justify-between">
-              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">1 .. 5</span>
+              <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded text-white">1 .. 5</span>
               <span>Velocidade (1x a 20x)</span>
             </div>
             <div className="flex justify-between">
-              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">D</span>
+              <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded text-white">D</span>
               <span>Alternar Vista 2D / Câmara 3D</span>
             </div>
             <div className="flex justify-between">
-              <span className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-white">H</span>
+              <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded text-white">H</span>
               <span>Ativar Modo Highlights</span>
             </div>
           </div>
@@ -2216,16 +2134,16 @@ export default function App() {
 
       {/* Modal Análise de Condução & Setores */}
       {statsModalOpen && activeSession && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 w-full max-w-xl space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="cockpit-panel border-2 border-white/15 rounded-3xl p-5 w-full max-w-xl space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-emerald-400" />
                 <div>
                   <h2 className="text-base font-black text-white">
                     Análise de Condução & Ritmo
                   </h2>
-                  <p className="text-[11px] text-slate-400 truncate max-w-xs sm:max-w-md">
+                  <p className="text-[11px] text-zinc-400 truncate max-w-xs sm:max-w-md">
                     {activeSession.title}
                   </p>
                 </div>
@@ -2233,93 +2151,86 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setStatsModalOpen(false)}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-extrabold"
+                className="px-2.5 py-1 rounded-lg bg-white/10 text-zinc-300 text-xs font-extrabold"
               >
                 Fechar ✕
               </button>
             </div>
 
-            {/* Tempo em Movimento vs Tempo Parado */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Em Movimento</div>
+              <div className="cockpit-card rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Em Movimento</div>
                 <div className="text-base font-black text-emerald-400 mt-0.5">
                   {formatarDuracaoSegundos(activeSession.movingTimeSec)}
                 </div>
               </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Tempo Parado</div>
+              <div className="cockpit-card rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Tempo Parado</div>
                 <div className="text-base font-black text-rose-400 mt-0.5">
                   {formatarDuracaoSegundos(activeSession.stoppedTimeSec)}
                 </div>
               </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Média Real</div>
+              <div className="cockpit-card rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Média Real</div>
                 <div className="text-base font-black text-sky-400 mt-0.5">
                   {activeSession.movingAvgSpeedKmh} km/h
                 </div>
               </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Média Global</div>
-                <div className="text-base font-black text-slate-200 mt-0.5">
+              <div className="cockpit-card rounded-2xl p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Média Global</div>
+                <div className="text-base font-black text-zinc-200 mt-0.5">
                   {activeSession.avgSpeedKmh} km/h
                 </div>
               </div>
             </div>
 
-            {/* Distribuição de Ângulos de Inclinação */}
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+            <div className="cockpit-card rounded-2xl p-3.5 space-y-2.5">
               <div className="text-xs font-black text-amber-300 uppercase tracking-wider">
                 Distribuição de Ângulos de Inclinação
               </div>
-              <div className="w-full h-4 rounded-full overflow-hidden flex bg-slate-900">
+              <div className="w-full h-4 rounded-full overflow-hidden flex bg-black/50">
                 <div
                   style={{ width: `${activeSession.distribution.leanStraightPct}%` }}
                   className="bg-emerald-500 h-full"
-                  title={`Reta (<15°): ${activeSession.distribution.leanStraightPct}%`}
                 />
                 <div
                   style={{ width: `${activeSession.distribution.leanMildPct}%` }}
                   className="bg-sky-400 h-full"
-                  title={`Curva Fluida (15-27°): ${activeSession.distribution.leanMildPct}%`}
                 />
                 <div
                   style={{ width: `${activeSession.distribution.leanSportPct}%` }}
                   className="bg-amber-500 h-full"
-                  title={`Curva Técnica (28-39°): ${activeSession.distribution.leanSportPct}%`}
                 />
                 <div
                   style={{ width: `${activeSession.distribution.leanExtremePct}%` }}
                   className="bg-rose-500 h-full"
-                  title={`Inclinação Extrema (≥40°): ${activeSession.distribution.leanExtremePct}%`}
                 />
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-bold">
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-emerald-400">&lt;15° Reta</span>
                   <span className="text-white">{activeSession.distribution.leanStraightPct}%</span>
                 </div>
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-sky-400">15–27° Fluida</span>
                   <span className="text-white">{activeSession.distribution.leanMildPct}%</span>
                 </div>
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-amber-400">28–39° Técnica</span>
                   <span className="text-white">{activeSession.distribution.leanSportPct}%</span>
                 </div>
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-rose-400">≥40° Extrema</span>
                   <span className="text-white">{activeSession.distribution.leanExtremePct}%</span>
                 </div>
               </div>
             </div>
 
-            {/* Distribuição de Faixas de Velocidade */}
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+            <div className="cockpit-card rounded-2xl p-3.5 space-y-2.5">
               <div className="text-xs font-black text-sky-300 uppercase tracking-wider">
                 Distribuição de Ritmo / Velocidade
               </div>
-              <div className="w-full h-4 rounded-full overflow-hidden flex bg-slate-900">
+              <div className="w-full h-4 rounded-full overflow-hidden flex bg-black/50">
                 <div
                   style={{ width: `${activeSession.distribution.speedLowPct}%` }}
                   className="bg-emerald-500 h-full"
@@ -2338,19 +2249,19 @@ export default function App() {
                 />
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-bold">
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-emerald-400">&lt;60 km/h</span>
                   <span className="text-white">{activeSession.distribution.speedLowPct}%</span>
                 </div>
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-sky-400">60–89 km/h</span>
                   <span className="text-white">{activeSession.distribution.speedMidPct}%</span>
                 </div>
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-amber-400">90–119 km/h</span>
                   <span className="text-white">{activeSession.distribution.speedHighPct}%</span>
                 </div>
-                <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 rounded-lg">
+                <div className="flex items-center justify-between bg-black/40 px-2 py-1 rounded-lg">
                   <span className="text-rose-400">≥120 km/h</span>
                   <span className="text-white">{activeSession.distribution.speedTopPct}%</span>
                 </div>
@@ -2367,9 +2278,9 @@ export default function App() {
 
       {/* Modal Google Drive */}
       {driveModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 w-full max-w-lg space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="cockpit-panel border-2 border-white/15 rounded-3xl p-5 w-full max-w-lg space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <Cloud className="w-5 h-5 text-sky-400" />
                 <h2 className="text-base font-black text-white">
@@ -2379,7 +2290,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDriveModalOpen(false)}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-extrabold"
+                className="px-2.5 py-1 rounded-lg bg-white/10 text-zinc-300 text-xs font-extrabold"
               >
                 Fechar ✕
               </button>
@@ -2387,7 +2298,7 @@ export default function App() {
 
             <div className="space-y-3">
               <div className="space-y-1">
-                <label className="text-xs font-extrabold text-slate-200 block">
+                <label className="text-xs font-extrabold text-zinc-200 block">
                   Pasta no Google Drive
                 </label>
                 <input
@@ -2395,12 +2306,12 @@ export default function App() {
                   value={driveFolderName}
                   onChange={(e) => setDriveFolderName(e.target.value)}
                   placeholder="MotoAtlas_Logs"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                  className="w-full bg-[#080a0f] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-extrabold text-slate-200 block">
+                <label className="text-xs font-extrabold text-zinc-200 block">
                   Google OAuth Client ID (Web)
                 </label>
                 <input
@@ -2408,9 +2319,9 @@ export default function App() {
                   value={googleClientId}
                   onChange={(e) => setGoogleClientId(e.target.value)}
                   placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                  className="w-full bg-[#080a0f] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
                 />
-                <p className="text-[11px] text-slate-400 leading-snug">
+                <p className="text-[11px] text-zinc-400 leading-snug">
                   Se usares o Google Drive sincronizado no PC ou a app Ficheiros no iPhone, também podes abrir diretamente pelo botão{' '}
                   <strong className="text-amber-300">Abrir GPX</strong> sem precisar de Client ID.
                 </p>
@@ -2433,18 +2344,18 @@ export default function App() {
               </button>
 
               {driveFiles.length > 0 && (
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pt-2 border-t border-slate-800">
-                  <div className="text-[11px] font-extrabold uppercase text-slate-400">
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pt-2 border-t border-white/10">
+                  <div className="text-[11px] font-extrabold uppercase text-zinc-400">
                     Ficheiros GPX encontrados ({driveFiles.length})
                   </div>
                   {driveFiles.map((f) => (
                     <div
                       key={f.id}
-                      className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2"
+                      className="flex items-center justify-between gap-2 cockpit-card rounded-xl px-3 py-2"
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-white truncate">{f.name}</div>
-                        <div className="text-[10px] text-slate-400">
+                        <div className="text-[10px] text-zinc-400">
                           {f.modifiedTime ? formatarDataCurta(f.modifiedTime) : ''} •{' '}
                           {Math.max(1, Math.round(f.sizeBytes / 1024))} KB
                         </div>

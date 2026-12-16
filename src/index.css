@@ -2,50 +2,41 @@
 
 :root {
   --bg-cockpit: #0b0d10;
-  --surface-panel: rgba(16, 20, 26, 0.88);
-  --surface-card: rgba(23, 28, 36, 0.78);
+  --surface-panel: rgba(13, 16, 22, 0.92);
+  --surface-card: rgba(20, 24, 32, 0.85);
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-amber: rgba(245, 158, 11, 0.45);
-  --accent-amber: #f59e0b;
-  --accent-cyan: #06b6d4;
-  --accent-emerald: #10b981;
+  --border-amber: rgba(245, 158, 11, 0.5);
 }
 
 body {
   background-color: var(--bg-cockpit);
-  color: #f3f4f6;
+  color: #f8fafc;
   font-feature-settings: "tnum" on, "lnum" on;
 }
 
-/* Cartões do Cockpit TFT */
 .cockpit-panel {
   background: var(--surface-panel);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--border-subtle);
+  border-color: var(--border-subtle);
 }
 
 .cockpit-card {
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 0.75rem;
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .cockpit-card-active {
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(23, 28, 36, 0.9) 100%);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(20, 24, 32, 0.95) 100%);
   border: 1px solid var(--border-amber);
-  box-shadow: 0 0 20px -6px rgba(245, 158, 11, 0.25);
+  box-shadow: 0 0 22px -6px rgba(245, 158, 11, 0.28);
 }
 
-/* Scrollbar discreta para a lista de logs */
-.cockpit-scroll::-webkit-scrollbar {
-  width: 4px;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-.cockpit-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.cockpit-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 9999px;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
